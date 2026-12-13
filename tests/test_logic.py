@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
-from logic import stream_llm_response, MODEL, SYSTEM_PROMPT
+from logic import run_agentic_loop, stream_response, MODEL, SYSTEM_PROMPT
 
 
 def _response(content, finish_reason="stop", tool_calls=None):
@@ -25,34 +25,35 @@ def _tool_call_response(tool_calls):
     }
 
 
-def run(messages, side_effects):
+def run_loop(messages, side_effects):
     mock_client = MagicMock()
     mock_client.predict.side_effect = side_effects
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.time.sleep"):
-            with patch("logic.execute_tool", return_value="tool_result"):
-                return list(stream_llm_response(messages)), mock_client
+        with patch("logic.execute_tool", return_value="tool_result"):
+            return run_agentic_loop(messages), mock_client
 
 
-def test_streams_final_text_word_by_word():
-    tokens, _ = run(
+# --- run_agentic_loop ---
+
+def test_returns_final_content():
+    content, _ = run_loop(
         [{"role": "user", "content": "hi"}],
         [_response("Hello world")],
     )
-    assert "".join(tokens).strip() == "Hello world"
+    assert content == "Hello world"
 
 
-def test_empty_content_yields_nothing():
-    tokens, _ = run(
+def test_empty_content_returns_empty_string():
+    content, _ = run_loop(
         [{"role": "user", "content": "hi"}],
         [_response("")],
     )
-    assert tokens == []
+    assert content == ""
 
 
 def test_system_prompt_prepended():
     messages = [{"role": "user", "content": "hello"}]
-    _, mock_client = run(messages, [_response("ok")])
+    _, mock_client = run_loop(messages, [_response("ok")])
     sent = mock_client.predict.call_args[1]["inputs"]["messages"]
     assert sent[0] == {"role": "system", "content": SYSTEM_PROMPT}
     assert sent[1:] == messages
@@ -60,7 +61,7 @@ def test_system_prompt_prepended():
 
 def test_tools_passed_to_predict():
     from logic import TOOL_DEFINITIONS
-    _, mock_client = run(
+    _, mock_client = run_loop(
         [{"role": "user", "content": "hi"}],
         [_response("ok")],
     )
@@ -73,7 +74,7 @@ def test_tool_call_executes_and_loops():
     tool_call = {
         "id": "call_1",
         "type": "function",
-        "function": {"name": "show_catalogs", "arguments": "{}"},
+        "function": {"name": "show_catalogs", "arguments": '{"warehouse_id": "wh-1"}'},
     }
     mock_client = MagicMock()
     mock_client.predict.side_effect = [
@@ -81,20 +82,19 @@ def test_tool_call_executes_and_loops():
         _response("Here are the catalogs"),
     ]
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.time.sleep"):
-            with patch("logic.execute_tool", return_value="[catalogs]") as mock_tool:
-                tokens = list(stream_llm_response([{"role": "user", "content": "show catalogs"}]))
+        with patch("logic.execute_tool", return_value="[catalogs]") as mock_tool:
+            result = run_agentic_loop([{"role": "user", "content": "show catalogs"}])
 
-    mock_tool.assert_called_once_with("show_catalogs", {})
+    mock_tool.assert_called_once_with("show_catalogs", {"warehouse_id": "wh-1"})
     assert mock_client.predict.call_count == 2
-    assert "".join(tokens).strip() == "Here are the catalogs"
+    assert result == "Here are the catalogs"
 
 
 def test_tool_call_result_appended_to_messages():
     tool_call = {
         "id": "call_42",
         "type": "function",
-        "function": {"name": "show_schemas", "arguments": '{"catalog": "main"}'},
+        "function": {"name": "show_schemas", "arguments": '{"catalog": "main", "warehouse_id": "wh-1"}'},
     }
     mock_client = MagicMock()
     mock_client.predict.side_effect = [
@@ -102,9 +102,8 @@ def test_tool_call_result_appended_to_messages():
         _response("Done"),
     ]
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.time.sleep"):
-            with patch("logic.execute_tool", return_value="schema_data"):
-                list(stream_llm_response([{"role": "user", "content": "hi"}]))
+        with patch("logic.execute_tool", return_value="schema_data"):
+            run_agentic_loop([{"role": "user", "content": "hi"}])
 
     second_call_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
     tool_result = next(m for m in second_call_messages if m.get("role") == "tool")
@@ -124,13 +123,34 @@ def test_tool_validation_error_returned_as_message():
         _response("Done"),
     ]
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.time.sleep"):
-            list(stream_llm_response([{"role": "user", "content": "hi"}]))
+        run_agentic_loop([{"role": "user", "content": "hi"}])
 
     second_call_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
     tool_result = next(m for m in second_call_messages if m.get("role") == "tool")
     assert "Error" in tool_result["content"]
 
+
+# --- stream_response ---
+
+def test_stream_response_yields_words():
+    with patch("logic.time.sleep"):
+        tokens = list(stream_response("Hello world"))
+    assert tokens == ["Hello ", "world "]
+
+
+def test_stream_response_empty_string():
+    with patch("logic.time.sleep"):
+        tokens = list(stream_response(""))
+    assert tokens == []
+
+
+def test_stream_response_sleeps_per_word():
+    with patch("logic.time.sleep") as mock_sleep:
+        list(stream_response("one two three"))
+    assert mock_sleep.call_count == 3
+
+
+# --- constants ---
 
 def test_uses_correct_model():
     assert MODEL == "databricks-meta-llama-3-3-70b-instruct"

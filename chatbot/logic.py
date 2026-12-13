@@ -22,7 +22,7 @@ def get_client():
     return get_deploy_client("databricks")
 
 
-def stream_llm_response(messages):
+def run_agentic_loop(messages: list) -> str:
     client = get_client()
     full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages)
 
@@ -54,8 +54,10 @@ def stream_llm_response(messages):
                     "content": result,
                 })
         else:
-            content = message.get("content") or ""
-            for word in content.split():
-                yield word + " "
-                time.sleep(0.02)
-            break
+            return message.get("content") or ""
+
+
+def stream_response(content: str):
+    for word in content.split():
+        yield word + " "
+        time.sleep(0.02)

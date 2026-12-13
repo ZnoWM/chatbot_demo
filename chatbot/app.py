@@ -11,7 +11,7 @@ app_diagnostics.install_diagnostics()
 # --- end diagnostics bootstrap ---
 
 import streamlit as st
-from logic import stream_llm_response
+from logic import run_agentic_loop, stream_response
 
 st.set_page_config(layout="wide", page_title="Chatbot demo")
 
@@ -64,5 +64,7 @@ if prompt := st.chat_input("Say something..."):
         st.write(prompt)
 
     with st.chat_message("assistant"):
-        response = st.write_stream(stream_llm_response(st.session_state.messages))
+        with st.spinner("Thinking..."):
+            content = run_agentic_loop(st.session_state.messages)
+        response = st.write_stream(stream_response(content))
     st.session_state.messages.append({"role": "assistant", "content": response})
