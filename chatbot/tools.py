@@ -1,0 +1,186 @@
+import json
+import os
+import re
+
+from databricks.sdk import WorkspaceClient
+from databricks.sdk.service.sql import StatementState
+
+_IDENTIFIER_RE = re.compile(r"^[a-zA-Z0-9_]+$")
+
+
+def validate_identifier(name: str) -> str:
+    """Reject any name that contains characters beyond letters, digits, and underscores."""
+    if not _IDENTIFIER_RE.match(name):
+        raise ValueError(
+            f"Invalid identifier {name!r}: only letters, digits, and underscores are allowed."
+        )
+    return name
+
+
+def validate_limit(value) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("Limit must be an integer.")
+    if not (1 <= n <= 100):
+        raise ValueError("Limit must be between 1 and 100.")
+    return n
+
+
+def _run_sql(statement: str) -> str:
+    warehouse_id = os.environ.get("DATABRICKS_WAREHOUSE_ID", "")
+    if not warehouse_id:
+        return "Error: DATABRICKS_WAREHOUSE_ID environment variable is not set."
+    client = WorkspaceClient()
+    result = client.statement_execution.execute_statement(
+        warehouse_id=warehouse_id,
+        statement=statement,
+        wait_timeout="30s",
+    )
+    if result.status.state != StatementState.SUCCEEDED:
+        return f"Error: {result.status.error.message}"
+    if not result.result or not result.result.data_array:
+        return "No results."
+    cols = [c.name for c in result.manifest.schema.columns]
+    rows = [dict(zip(cols, row)) for row in result.result.data_array]
+    return json.dumps(rows, indent=2)
+
+
+def show_catalogs() -> str:
+    return _run_sql("SHOW CATALOGS")
+
+
+def show_schemas(catalog: str) -> str:
+    return _run_sql(f"SHOW SCHEMAS IN {validate_identifier(catalog)}")
+
+
+def show_tables(catalog: str, schema: str) -> str:
+    c, s = validate_identifier(catalog), validate_identifier(schema)
+    return _run_sql(f"SHOW TABLES IN {c}.{s}")
+
+
+def describe_table(catalog: str, schema: str, table: str) -> str:
+    c, s, t = validate_identifier(catalog), validate_identifier(schema), validate_identifier(table)
+    return _run_sql(f"DESCRIBE TABLE {c}.{s}.{t}")
+
+
+def select_data(catalog: str, schema: str, table: str, limit: int = 10) -> str:
+    c, s, t = validate_identifier(catalog), validate_identifier(schema), validate_identifier(table)
+    n = validate_limit(limit)
+    return _run_sql(f"SELECT * FROM {c}.{s}.{t} LIMIT {n}")
+
+
+def list_warehouses() -> str:
+    client = WorkspaceClient()
+    warehouses = [
+        {
+            "id": w.id,
+            "name": w.name,
+            "state": w.state.value if w.state else None,
+            "cluster_size": w.cluster_size,
+            "warehouse_type": w.warehouse_type.value if w.warehouse_type else None,
+        }
+        for w in client.warehouses.list()
+    ]
+    return json.dumps(warehouses, indent=2) if warehouses else "No warehouses found."
+
+
+def execute_tool(name: str, args: dict) -> str:
+    if name == "show_catalogs":
+        return show_catalogs()
+    if name == "show_schemas":
+        return show_schemas(args["catalog"])
+    if name == "show_tables":
+        return show_tables(args["catalog"], args["schema"])
+    if name == "describe_table":
+        return describe_table(args["catalog"], args["schema"], args["table"])
+    if name == "select_data":
+        return select_data(args["catalog"], args["schema"], args["table"], args.get("limit", 10))
+    if name == "list_warehouses":
+        return list_warehouses()
+    return f"Unknown tool: {name}"
+
+
+TOOL_DEFINITIONS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_warehouses",
+            "description": "List all SQL warehouses in the Databricks workspace with their IDs, names, states, sizes, and types.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "show_catalogs",
+            "description": "List all catalogs available in the Databricks workspace.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "show_schemas",
+            "description": "List all schemas inside a catalog.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "catalog": {"type": "string", "description": "Catalog name."},
+                },
+                "required": ["catalog"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "show_tables",
+            "description": "List all tables inside a catalog schema.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "catalog": {"type": "string", "description": "Catalog name."},
+                    "schema": {"type": "string", "description": "Schema name."},
+                },
+                "required": ["catalog", "schema"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "describe_table",
+            "description": "Describe the columns, data types, and comments of a table.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "catalog": {"type": "string", "description": "Catalog name."},
+                    "schema": {"type": "string", "description": "Schema name."},
+                    "table": {"type": "string", "description": "Table name."},
+                },
+                "required": ["catalog", "schema", "table"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "select_data",
+            "description": "Preview rows from a table (max 100 rows).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "catalog": {"type": "string", "description": "Catalog name."},
+                    "schema": {"type": "string", "description": "Schema name."},
+                    "table": {"type": "string", "description": "Table name."},
+                    "limit": {
+                        "type": "integer",
+                        "description": "Number of rows to return (1–100, default 10).",
+                    },
+                },
+                "required": ["catalog", "schema", "table"],
+            },
+        },
+    },
+]

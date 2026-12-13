@@ -7,14 +7,16 @@ Streamlit chatbot demo deployed on Databricks Apps. The app renders a chat UI ba
 ## Structure
 
 - `chatbot/app.py` — Streamlit page (chat UI, session state, streaming display)
-- `chatbot/logic.py` — LLM logic: `get_client()` and `stream_llm_response(messages)` using the OpenAI-compatible Databricks endpoint
+- `chatbot/logic.py` — LLM interaction: agentic loop (`predict` + tool execution) and word-by-word streaming of the final answer
+- `chatbot/tools.py` — SQL tools (`show_catalogs`, `show_schemas`, `show_tables`, `describe_table`, `select_data`), tool definitions for the LLM, and `execute_tool` dispatcher
 - `chatbot/server.py` — Entry point; wraps `app.py` with ASGI security middleware
 - `chatbot/security.py` — CSP/CSRF middleware for Databricks Apps
 - `chatbot/app_diagnostics.py` — Crash/hang logging bootstrap
 - `chatbot/manifest.yaml` — Databricks Apps metadata (name, description)
 - `chatbot/app.yaml` — Launch command (`streamlit run server.py`)
-- `chatbot/requirements.txt` — Dependencies: `streamlit`, `mlflow` (mlflow is pre-installed on Databricks runtime)
-- `tests/test_logic.py` — Unit tests for `stream_llm_response` (OpenAI client mocked)
+- `chatbot/requirements.txt` — Dependencies: `streamlit`, `mlflow`, `databricks-sdk` (all pre-installed on Databricks runtime)
+- `tests/test_logic.py` — Unit tests for the agentic loop in `stream_llm_response`
+- `tests/test_tools.py` — Unit tests for SQL injection validation and `execute_tool` dispatcher
 - `tests/` — Test folder (run with `.venv/bin/python -m pytest tests/ -v`)
 
 ## Architecture
@@ -24,6 +26,11 @@ Streamlit chatbot demo deployed on Databricks Apps. The app renders a chat UI ba
 - `mlflow.deployments.get_deploy_client("databricks")` is used instead of the OpenAI client — it picks up Databricks Apps' automatic auth (no `DATABRICKS_TOKEN` / `DATABRICKS_HOST` env vars needed).
 - `predict_stream(endpoint, inputs)` is used for streaming; each chunk is a dict `{"choices": [{"delta": {"content": "..."}}]}`.
 - The system prompt is defined as `SYSTEM_PROMPT` in `logic.py` and prepended to every request. It is not stored in session state. **Keep `SYSTEM_PROMPT` updated whenever the agent's purpose or scope changes.**
+- **Agentic loop**: `stream_llm_response` calls `predict` in a loop. When `finish_reason == "tool_calls"`, it executes the tool via `execute_tool` and appends the result as a `tool` message, then calls the LLM again. The final text answer is streamed word by word.
+- **SQL injection protection**: all SQL identifiers (catalog, schema, table) are validated by `validate_identifier` in `tools.py` — only `[a-zA-Z0-9_]` allowed. LIMIT is validated by `validate_limit` (integer, 1–100). Do not bypass these when adding new tools.
+- **`DATABRICKS_WAREHOUSE_ID`** env var must be set for SQL tools to work. Set it in the Databricks Apps environment configuration.
+- **Tool inventory**: `show_catalogs`, `show_schemas`, `show_tables`, `describe_table`, `select_data` (SQL via statement execution API), `list_warehouses` (SDK — no SQL, no injection risk).
+- **Adding a new tool**: add the Python function in `tools.py`, add its definition to `TOOL_DEFINITIONS`, register it in `execute_tool`, add tests in `test_tools.py`, and update the help popover in `app.py`.
 - `st.session_state.messages` stores the full history in OpenAI message format (`{"role": ..., "content": ...}`) and is passed to the model on every turn.
 
 ## Instructions

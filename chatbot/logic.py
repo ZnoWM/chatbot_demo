@@ -1,4 +1,9 @@
+import json
+import time
+
 from mlflow.deployments import get_deploy_client
+
+from tools import TOOL_DEFINITIONS, execute_tool
 
 MODEL = "databricks-meta-llama-3-3-70b-instruct"
 
@@ -17,10 +22,37 @@ def get_client():
 def stream_llm_response(messages):
     client = get_client()
     full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages)
-    for chunk in client.predict_stream(
-        endpoint=MODEL,
-        inputs={"messages": full_messages},
-    ):
-        content = chunk["choices"][0]["delta"].get("content")
-        if content:
-            yield content
+
+    while True:
+        response = client.predict(
+            endpoint=MODEL,
+            inputs={
+                "messages": full_messages,
+                "tools": TOOL_DEFINITIONS,
+                "tool_choice": "auto",
+            },
+        )
+        choice = response["choices"][0]
+        message = choice["message"]
+        finish_reason = choice.get("finish_reason")
+
+        if finish_reason == "tool_calls":
+            full_messages.append(message)
+            for tool_call in message.get("tool_calls", []):
+                name = tool_call["function"]["name"]
+                args = json.loads(tool_call["function"]["arguments"])
+                try:
+                    result = execute_tool(name, args)
+                except ValueError as e:
+                    result = f"Error: {e}"
+                full_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call["id"],
+                    "content": result,
+                })
+        else:
+            content = message.get("content") or ""
+            for word in content.split():
+                yield word + " "
+                time.sleep(0.02)
+            break

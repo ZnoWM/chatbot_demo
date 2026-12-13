@@ -31,6 +31,7 @@ Ask me anything about your Databricks environment:
 - Find objects by name or pattern
 
 **⚙️ Clusters & Compute**
+- List available SQL warehouses (ID, name, state, size, type)
 - Describe cluster configurations and states
 - Compare cluster policies and node types
 - Advise on cluster sizing

@@ -1,0 +1,120 @@
+import sys
+import os
+from unittest.mock import patch, MagicMock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
+
+import json
+import pytest
+from tools import validate_identifier, validate_limit, execute_tool, list_warehouses
+
+
+# --- validate_identifier ---
+
+@pytest.mark.parametrize("name", ["my_catalog", "CATALOG1", "_private", "abc123", "A"])
+def test_valid_identifiers(name):
+    assert validate_identifier(name) == name
+
+
+@pytest.mark.parametrize("bad", [
+    "catalog; DROP TABLE foo",
+    "cat'alog",
+    "cat.alog",
+    "cat alog",
+    "cat-alog",
+    "",
+    "cat`alog",
+    "cat/*comment*/alog",
+    "1=1--",
+])
+def test_invalid_identifiers_rejected(bad):
+    with pytest.raises(ValueError, match="Invalid identifier"):
+        validate_identifier(bad)
+
+
+# --- validate_limit ---
+
+@pytest.mark.parametrize("val,expected", [(1, 1), (10, 10), (100, 100), ("50", 50)])
+def test_valid_limits(val, expected):
+    assert validate_limit(val) == expected
+
+
+@pytest.mark.parametrize("bad", [0, -1, 101, 1000, "abc", None])
+def test_invalid_limits_rejected(bad):
+    with pytest.raises(ValueError):
+        validate_limit(bad)
+
+
+# --- execute_tool dispatcher ---
+
+def test_execute_tool_show_catalogs():
+    with patch("tools.show_catalogs", return_value="cats") as m:
+        assert execute_tool("show_catalogs", {}) == "cats"
+    m.assert_called_once_with()
+
+
+def test_execute_tool_show_schemas():
+    with patch("tools.show_schemas", return_value="schemas") as m:
+        assert execute_tool("show_schemas", {"catalog": "main"}) == "schemas"
+    m.assert_called_once_with("main")
+
+
+def test_execute_tool_show_tables():
+    with patch("tools.show_tables", return_value="tables") as m:
+        assert execute_tool("show_tables", {"catalog": "main", "schema": "default"}) == "tables"
+    m.assert_called_once_with("main", "default")
+
+
+def test_execute_tool_describe_table():
+    with patch("tools.describe_table", return_value="cols") as m:
+        assert execute_tool("describe_table", {"catalog": "main", "schema": "default", "table": "users"}) == "cols"
+    m.assert_called_once_with("main", "default", "users")
+
+
+def test_execute_tool_select_data_default_limit():
+    with patch("tools.select_data", return_value="rows") as m:
+        assert execute_tool("select_data", {"catalog": "main", "schema": "default", "table": "users"}) == "rows"
+    m.assert_called_once_with("main", "default", "users", 10)
+
+
+def test_execute_tool_select_data_custom_limit():
+    with patch("tools.select_data", return_value="rows") as m:
+        execute_tool("select_data", {"catalog": "main", "schema": "default", "table": "users", "limit": 25})
+    m.assert_called_once_with("main", "default", "users", 25)
+
+
+def test_list_warehouses_returns_json():
+    mock_w = MagicMock()
+    mock_w.id = "abc123"
+    mock_w.name = "My Warehouse"
+    mock_w.state.value = "RUNNING"
+    mock_w.cluster_size = "Small"
+    mock_w.warehouse_type.value = "PRO"
+
+    with patch("tools.WorkspaceClient") as mock_client_cls:
+        mock_client_cls.return_value.warehouses.list.return_value = [mock_w]
+        result = list_warehouses()
+
+    data = json.loads(result)
+    assert len(data) == 1
+    assert data[0]["id"] == "abc123"
+    assert data[0]["name"] == "My Warehouse"
+    assert data[0]["state"] == "RUNNING"
+
+
+def test_list_warehouses_empty():
+    with patch("tools.WorkspaceClient") as mock_client_cls:
+        mock_client_cls.return_value.warehouses.list.return_value = []
+        result = list_warehouses()
+    assert "No warehouses found" in result
+
+
+def test_execute_tool_list_warehouses():
+    with patch("tools.list_warehouses", return_value="warehouses") as m:
+        assert execute_tool("list_warehouses", {}) == "warehouses"
+    m.assert_called_once_with()
+
+
+def test_execute_tool_unknown():
+    result = execute_tool("drop_everything", {})
+    assert "Unknown tool" in result
