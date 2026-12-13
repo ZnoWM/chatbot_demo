@@ -1,4 +1,5 @@
 -c constraints.txt
 streamlit~=1.66.1
+pandas~=2.3.3
 mlflow
 databricks-sdk

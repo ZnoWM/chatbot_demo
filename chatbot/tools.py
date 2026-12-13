@@ -6,6 +6,8 @@ from databricks.sdk.service.sql import StatementState
 
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z0-9_]+$")
 TABLE_SENTINEL = "__TABLE__:"
+CHART_SENTINEL = "__CHART__:"
+_ALLOWED_CHART_TYPES = {"bar", "line", "area", "scatter"}
 
 _WAREHOUSE_ID_PARAM = {
     "warehouse_id": {
@@ -86,6 +88,27 @@ def display_table(data_json: str) -> str:
     return f"{TABLE_SENTINEL}{data_json}"
 
 
+def plot_chart(data_json: str, chart_type: str, x_column: str, y_columns: list, title: str = "") -> str:
+    if chart_type not in _ALLOWED_CHART_TYPES:
+        return f"Error: chart_type must be one of {sorted(_ALLOWED_CHART_TYPES)}."
+    try:
+        data = json.loads(data_json)
+    except json.JSONDecodeError as e:
+        return f"Error: invalid JSON: {e}"
+    if not isinstance(data, list):
+        return "Error: data must be a JSON array."
+    if isinstance(y_columns, str):
+        y_columns = [y_columns]
+    payload = {
+        "data": data,
+        "chart_type": chart_type,
+        "x_column": x_column,
+        "y_columns": y_columns,
+        "title": title,
+    }
+    return f"{CHART_SENTINEL}{json.dumps(payload)}"
+
+
 def list_warehouses() -> str:
     client = WorkspaceClient()
     warehouses = [
@@ -102,6 +125,14 @@ def list_warehouses() -> str:
 
 
 def execute_tool(name: str, args: dict) -> str:
+    if name == "plot_chart":
+        return plot_chart(
+            args["data_json"],
+            args["chart_type"],
+            args["x_column"],
+            args["y_columns"],
+            args.get("title", ""),
+        )
     if name == "display_table":
         return display_table(args["data_json"])
     if name == "list_warehouses":
@@ -140,6 +171,46 @@ TOOL_DEFINITIONS = [
                     }
                 },
                 "required": ["data_json"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "plot_chart",
+            "description": (
+                "Render data as an interactive chart in the UI. "
+                "Use this ONLY when the user explicitly asks to visualize, plot, draw a graph, or create a chart. "
+                "Do NOT call it automatically — use display_table by default. "
+                "After calling it, add only a brief sentence in your text response."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "data_json": {
+                        "type": "string",
+                        "description": "JSON array of row objects to plot.",
+                    },
+                    "chart_type": {
+                        "type": "string",
+                        "enum": ["bar", "line", "area", "scatter"],
+                        "description": "Type of chart to render.",
+                    },
+                    "x_column": {
+                        "type": "string",
+                        "description": "Column name for the x-axis.",
+                    },
+                    "y_columns": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "One or more column names for the y-axis.",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional chart title.",
+                    },
+                },
+                "required": ["data_json", "chart_type", "x_column", "y_columns"],
             },
         },
     },

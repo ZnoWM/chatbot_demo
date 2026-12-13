@@ -3,7 +3,7 @@ import time
 
 from mlflow.deployments import get_deploy_client
 
-from tools import TOOL_DEFINITIONS, TABLE_SENTINEL, execute_tool
+from tools import TOOL_DEFINITIONS, TABLE_SENTINEL, CHART_SENTINEL, execute_tool
 
 MODEL = "databricks-meta-llama-3-3-70b-instruct"
 
@@ -22,6 +22,7 @@ SYSTEM_PROMPT = (
     "Your text response must then contain only a single brief sentence summarising what "
     "was found (e.g. 'Found 15 schemas in catalog samples.' or 'Here are the results:'). "
     "Never enumerate or list individual items in your text — the table handles all data display. "
+    "Use plot_chart ONLY when the user explicitly asks to visualize, plot, draw a graph, or create a chart — never call it automatically for data results. "
     "Wrap all SQL statements in fenced code blocks with the 'sql' language tag. "
     "Use bold headers to separate distinct sections in longer responses."
 )
@@ -31,10 +32,11 @@ def get_client():
     return get_deploy_client("databricks")
 
 
-def run_agentic_loop(messages: list) -> tuple[str, list]:
+def run_agentic_loop(messages: list) -> tuple[str, list, list]:
     client = get_client()
     full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages)
     tables = []
+    charts = []
 
     while True:
         response = client.predict(
@@ -61,13 +63,16 @@ def run_agentic_loop(messages: list) -> tuple[str, list]:
                 if result.startswith(TABLE_SENTINEL):
                     tables.append(json.loads(result[len(TABLE_SENTINEL):]))
                     result = "The table has been sent to the UI for display."
+                elif result.startswith(CHART_SENTINEL):
+                    charts.append(json.loads(result[len(CHART_SENTINEL):]))
+                    result = "The chart has been sent to the UI for display."
                 full_messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
                     "content": result,
                 })
         else:
-            return message.get("content") or "", tables
+            return message.get("content") or "", tables, charts
 
 
 def stream_response(content: str):

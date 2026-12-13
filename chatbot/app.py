@@ -10,6 +10,7 @@ import app_diagnostics  # noqa: E402
 app_diagnostics.install_diagnostics()
 # --- end diagnostics bootstrap ---
 
+import pandas as pd
 import streamlit as st
 from logic import run_agentic_loop, stream_response
 
@@ -63,10 +64,23 @@ if prompt := st.chat_input("Say something..."):
     with st.chat_message("user"):
         st.write(prompt)
 
+    _CHART_FNS = {
+        "bar": st.bar_chart,
+        "line": st.line_chart,
+        "area": st.area_chart,
+        "scatter": st.scatter_chart,
+    }
+
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
-            content, tables = run_agentic_loop(st.session_state.messages)
+            content, tables, charts = run_agentic_loop(st.session_state.messages)
         response = st.write_stream(stream_response(content))
         for table in tables:
             st.dataframe(table, use_container_width=True)
+        for chart in charts:
+            if chart.get("title"):
+                st.caption(chart["title"])
+            df = pd.DataFrame(chart["data"])
+            fn = _CHART_FNS.get(chart["chart_type"], st.bar_chart)
+            fn(df, x=chart["x_column"], y=chart["y_columns"], use_container_width=True)
     st.session_state.messages.append({"role": "assistant", "content": response})

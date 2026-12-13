@@ -6,7 +6,7 @@ from unittest.mock import patch, MagicMock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
 import pytest
-from tools import validate_identifier, validate_limit, execute_tool, list_warehouses, display_table, TABLE_SENTINEL
+from tools import validate_identifier, validate_limit, execute_tool, list_warehouses, display_table, plot_chart, TABLE_SENTINEL, CHART_SENTINEL
 
 WH = "warehouse-abc"
 
@@ -70,6 +70,48 @@ def test_execute_tool_display_table():
     with patch("tools.display_table", return_value="sentinel") as m:
         execute_tool("display_table", {"data_json": "[]"})
     m.assert_called_once_with("[]")
+
+
+# --- plot_chart ---
+
+def test_plot_chart_valid():
+    data = [{"x": 1, "y": 10}, {"x": 2, "y": 20}]
+    result = plot_chart(json.dumps(data), "bar", "x", ["y"], "My Chart")
+    assert result.startswith(CHART_SENTINEL)
+    payload = json.loads(result[len(CHART_SENTINEL):])
+    assert payload["chart_type"] == "bar"
+    assert payload["x_column"] == "x"
+    assert payload["y_columns"] == ["y"]
+    assert payload["title"] == "My Chart"
+    assert payload["data"] == data
+
+
+def test_plot_chart_invalid_chart_type():
+    result = plot_chart("[]", "pie", "x", ["y"])
+    assert "Error" in result
+
+
+def test_plot_chart_invalid_json():
+    result = plot_chart("not json", "bar", "x", ["y"])
+    assert "Error" in result
+
+
+def test_plot_chart_non_array_data():
+    result = plot_chart('{"key": "val"}', "bar", "x", ["y"])
+    assert "Error" in result
+
+
+def test_plot_chart_string_y_coerced_to_list():
+    data = [{"x": 1, "y": 5}]
+    result = plot_chart(json.dumps(data), "line", "x", "y")
+    payload = json.loads(result[len(CHART_SENTINEL):])
+    assert payload["y_columns"] == ["y"]
+
+
+def test_execute_tool_plot_chart():
+    with patch("tools.plot_chart", return_value="chart") as m:
+        execute_tool("plot_chart", {"data_json": "[]", "chart_type": "bar", "x_column": "x", "y_columns": ["y"]})
+    m.assert_called_once_with("[]", "bar", "x", ["y"], "")
 
 
 # --- list_warehouses ---
