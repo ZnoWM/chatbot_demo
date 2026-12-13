@@ -10,8 +10,8 @@ import app_diagnostics  # noqa: E402
 app_diagnostics.install_diagnostics()
 # --- end diagnostics bootstrap ---
 
-import time
 import streamlit as st
+from logic import stream_llm_response
 
 st.set_page_config(layout="wide", page_title="Chatbot demo")
 
@@ -24,16 +24,11 @@ for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.write(msg["content"])
 
-def stream_response(text):
-    for word in text.split():
-        yield word + " "
-        time.sleep(0.05)
-
 if prompt := st.chat_input("Say something..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.write(prompt)
 
     with st.chat_message("assistant"):
-        response = st.write_stream(stream_response(prompt))
+        response = st.write_stream(stream_llm_response(st.session_state.messages))
     st.session_state.messages.append({"role": "assistant", "content": response})
