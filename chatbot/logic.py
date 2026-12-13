@@ -1,25 +1,18 @@
-import os
-
-from openai import OpenAI
+from mlflow.deployments import get_deploy_client
 
 MODEL = "databricks-meta-llama-3-3-70b-instruct"
 
 
 def get_client():
-    return OpenAI(
-        api_key=os.environ["DATABRICKS_TOKEN"],
-        base_url=f"{os.environ['DATABRICKS_HOST']}/serving-endpoints",
-    )
+    return get_deploy_client("databricks")
 
 
 def stream_llm_response(messages):
     client = get_client()
-    stream = client.chat.completions.create(
-        model=MODEL,
-        messages=messages,
-        stream=True,
-    )
-    for chunk in stream:
-        content = chunk.choices[0].delta.content
+    for chunk in client.predict_stream(
+        endpoint=MODEL,
+        inputs={"messages": messages},
+    ):
+        content = chunk["choices"][0]["delta"].get("content")
         if content:
             yield content

@@ -8,14 +8,12 @@ from logic import stream_llm_response, MODEL
 
 
 def make_chunk(content):
-    chunk = MagicMock()
-    chunk.choices[0].delta.content = content
-    return chunk
+    return {"choices": [{"delta": {"content": content}}]}
 
 
 def run_stream(messages, chunks):
     mock_client = MagicMock()
-    mock_client.chat.completions.create.return_value = iter(chunks)
+    mock_client.predict_stream.return_value = iter(chunks)
     with patch("logic.get_client", return_value=mock_client):
         return list(stream_llm_response(messages))
 
@@ -44,13 +42,12 @@ def test_empty_stream_yields_nothing():
 def test_passes_messages_to_api():
     messages = [{"role": "user", "content": "hello"}]
     mock_client = MagicMock()
-    mock_client.chat.completions.create.return_value = iter([])
+    mock_client.predict_stream.return_value = iter([])
     with patch("logic.get_client", return_value=mock_client):
         list(stream_llm_response(messages))
-    mock_client.chat.completions.create.assert_called_once_with(
-        model=MODEL,
-        messages=messages,
-        stream=True,
+    mock_client.predict_stream.assert_called_once_with(
+        endpoint=MODEL,
+        inputs={"messages": messages},
     )
 
 
@@ -58,11 +55,8 @@ def test_uses_correct_model():
     assert MODEL == "databricks-meta-llama-3-3-70b-instruct"
 
 
-def test_get_client_uses_env_vars():
-    with patch.dict(os.environ, {"DATABRICKS_TOKEN": "tok", "DATABRICKS_HOST": "https://host"}):
+def test_get_client_uses_databricks_target():
+    with patch("logic.get_deploy_client") as mock:
         from logic import get_client
-        from openai import OpenAI
-        client = get_client()
-    assert isinstance(client, OpenAI)
-    assert client.api_key == "tok"
-    assert "host" in str(client.base_url)
+        get_client()
+    mock.assert_called_once_with("databricks")

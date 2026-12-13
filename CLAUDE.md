@@ -13,7 +13,7 @@ Streamlit chatbot demo deployed on Databricks Apps. The app renders a chat UI ba
 - `chatbot/app_diagnostics.py` — Crash/hang logging bootstrap
 - `chatbot/manifest.yaml` — Databricks Apps metadata (name, description)
 - `chatbot/app.yaml` — Launch command (`streamlit run server.py`)
-- `chatbot/requirements.txt` — Dependencies: `streamlit`, `openai`
+- `chatbot/requirements.txt` — Dependencies: `streamlit`, `mlflow` (mlflow is pre-installed on Databricks runtime)
 - `tests/test_logic.py` — Unit tests for `stream_llm_response` (OpenAI client mocked)
 - `tests/` — Test folder (run with `.venv/bin/python -m pytest tests/ -v`)
 
@@ -21,7 +21,8 @@ Streamlit chatbot demo deployed on Databricks Apps. The app renders a chat UI ba
 
 - LLM calls go through `logic.py` so they can be tested without a Streamlit context.
 - `get_client()` reads `DATABRICKS_TOKEN` and `DATABRICKS_HOST` from the environment (injected automatically by Databricks Apps).
-- The OpenAI client is pointed at `{DATABRICKS_HOST}/serving-endpoints` to reach the Databricks Foundation Model API.
+- `mlflow.deployments.get_deploy_client("databricks")` is used instead of the OpenAI client — it picks up Databricks Apps' automatic auth (no `DATABRICKS_TOKEN` / `DATABRICKS_HOST` env vars needed).
+- `predict_stream(endpoint, inputs)` is used for streaming; each chunk is a dict `{"choices": [{"delta": {"content": "..."}}]}`.
 - `st.session_state.messages` stores the full history in OpenAI message format (`{"role": ..., "content": ...}`) and is passed to the model on every turn.
 
 ## Instructions
