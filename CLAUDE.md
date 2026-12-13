@@ -28,8 +28,8 @@ Streamlit chatbot demo deployed on Databricks Apps. The app renders a chat UI ba
 - The system prompt is defined as `SYSTEM_PROMPT` in `logic.py` and prepended to every request. It is not stored in session state. **Keep `SYSTEM_PROMPT` updated whenever the agent's purpose or scope changes.**
 - **Agentic loop**: `stream_llm_response` calls `predict` in a loop. When `finish_reason == "tool_calls"`, it executes the tool via `execute_tool` and appends the result as a `tool` message, then calls the LLM again. The final text answer is streamed word by word.
 - **SQL injection protection**: all SQL identifiers (catalog, schema, table) are validated by `validate_identifier` in `tools.py` — only `[a-zA-Z0-9_]` allowed. LIMIT is validated by `validate_limit` (integer, 1–100). Do not bypass these when adding new tools.
-- **`DATABRICKS_WAREHOUSE_ID`** env var must be set for SQL tools to work. Set it in the Databricks Apps environment configuration.
-- **Tool inventory**: `show_catalogs`, `show_schemas`, `show_tables`, `describe_table`, `select_data` (SQL via statement execution API), `list_warehouses` (SDK — no SQL, no injection risk).
+- **Warehouse ID is in-context memory, not config.** There is no `DATABRICKS_WAREHOUSE_ID` env var. All SQL tools take `warehouse_id` as an explicit parameter. The system prompt instructs the LLM to call `list_warehouses` on first use, pick a running warehouse, and pass its ID to every subsequent SQL call. The ID lives in the conversation context for the session.
+- **Tool inventory**: `list_warehouses` (SDK, no args), `show_catalogs`, `show_schemas`, `show_tables`, `describe_table`, `select_data` (all SQL tools require `warehouse_id`).
 - **Adding a new tool**: add the Python function in `tools.py`, add its definition to `TOOL_DEFINITIONS`, register it in `execute_tool`, add tests in `test_tools.py`, and update the help popover in `app.py`.
 - `st.session_state.messages` stores the full history in OpenAI message format (`{"role": ..., "content": ...}`) and is passed to the model on every turn.
 

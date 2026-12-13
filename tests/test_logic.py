@@ -116,7 +116,7 @@ def test_tool_validation_error_returned_as_message():
     tool_call = {
         "id": "call_bad",
         "type": "function",
-        "function": {"name": "show_schemas", "arguments": '{"catalog": "bad; DROP TABLE"}'},
+        "function": {"name": "show_schemas", "arguments": '{"catalog": "bad; DROP TABLE", "warehouse_id": "wh-1"}'},
     }
     mock_client = MagicMock()
     mock_client.predict.side_effect = [

@@ -1,11 +1,17 @@
 import json
-import os
 import re
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementState
 
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z0-9_]+$")
+
+_WAREHOUSE_ID_PARAM = {
+    "warehouse_id": {
+        "type": "string",
+        "description": "SQL warehouse ID to run the query on. Call list_warehouses first if unknown.",
+    }
+}
 
 
 def validate_identifier(name: str) -> str:
@@ -27,10 +33,9 @@ def validate_limit(value) -> int:
     return n
 
 
-def _run_sql(statement: str) -> str:
-    warehouse_id = os.environ.get("DATABRICKS_WAREHOUSE_ID", "")
+def _run_sql(statement: str, warehouse_id: str) -> str:
     if not warehouse_id:
-        return "Error: DATABRICKS_WAREHOUSE_ID environment variable is not set."
+        return "Error: warehouse_id is required. Call list_warehouses to discover available warehouses."
     client = WorkspaceClient()
     result = client.statement_execution.execute_statement(
         warehouse_id=warehouse_id,
@@ -46,28 +51,28 @@ def _run_sql(statement: str) -> str:
     return json.dumps(rows, indent=2)
 
 
-def show_catalogs() -> str:
-    return _run_sql("SHOW CATALOGS")
+def show_catalogs(warehouse_id: str) -> str:
+    return _run_sql("SHOW CATALOGS", warehouse_id)
 
 
-def show_schemas(catalog: str) -> str:
-    return _run_sql(f"SHOW SCHEMAS IN {validate_identifier(catalog)}")
+def show_schemas(catalog: str, warehouse_id: str) -> str:
+    return _run_sql(f"SHOW SCHEMAS IN {validate_identifier(catalog)}", warehouse_id)
 
 
-def show_tables(catalog: str, schema: str) -> str:
+def show_tables(catalog: str, schema: str, warehouse_id: str) -> str:
     c, s = validate_identifier(catalog), validate_identifier(schema)
-    return _run_sql(f"SHOW TABLES IN {c}.{s}")
+    return _run_sql(f"SHOW TABLES IN {c}.{s}", warehouse_id)
 
 
-def describe_table(catalog: str, schema: str, table: str) -> str:
+def describe_table(catalog: str, schema: str, table: str, warehouse_id: str) -> str:
     c, s, t = validate_identifier(catalog), validate_identifier(schema), validate_identifier(table)
-    return _run_sql(f"DESCRIBE TABLE {c}.{s}.{t}")
+    return _run_sql(f"DESCRIBE TABLE {c}.{s}.{t}", warehouse_id)
 
 
-def select_data(catalog: str, schema: str, table: str, limit: int = 10) -> str:
+def select_data(catalog: str, schema: str, table: str, warehouse_id: str, limit: int = 10) -> str:
     c, s, t = validate_identifier(catalog), validate_identifier(schema), validate_identifier(table)
     n = validate_limit(limit)
-    return _run_sql(f"SELECT * FROM {c}.{s}.{t} LIMIT {n}")
+    return _run_sql(f"SELECT * FROM {c}.{s}.{t} LIMIT {n}", warehouse_id)
 
 
 def list_warehouses() -> str:
@@ -86,18 +91,18 @@ def list_warehouses() -> str:
 
 
 def execute_tool(name: str, args: dict) -> str:
-    if name == "show_catalogs":
-        return show_catalogs()
-    if name == "show_schemas":
-        return show_schemas(args["catalog"])
-    if name == "show_tables":
-        return show_tables(args["catalog"], args["schema"])
-    if name == "describe_table":
-        return describe_table(args["catalog"], args["schema"], args["table"])
-    if name == "select_data":
-        return select_data(args["catalog"], args["schema"], args["table"], args.get("limit", 10))
     if name == "list_warehouses":
         return list_warehouses()
+    if name == "show_catalogs":
+        return show_catalogs(args["warehouse_id"])
+    if name == "show_schemas":
+        return show_schemas(args["catalog"], args["warehouse_id"])
+    if name == "show_tables":
+        return show_tables(args["catalog"], args["schema"], args["warehouse_id"])
+    if name == "describe_table":
+        return describe_table(args["catalog"], args["schema"], args["table"], args["warehouse_id"])
+    if name == "select_data":
+        return select_data(args["catalog"], args["schema"], args["table"], args["warehouse_id"], args.get("limit", 10))
     return f"Unknown tool: {name}"
 
 
@@ -115,7 +120,11 @@ TOOL_DEFINITIONS = [
         "function": {
             "name": "show_catalogs",
             "description": "List all catalogs available in the Databricks workspace.",
-            "parameters": {"type": "object", "properties": {}, "required": []},
+            "parameters": {
+                "type": "object",
+                "properties": _WAREHOUSE_ID_PARAM,
+                "required": ["warehouse_id"],
+            },
         },
     },
     {
@@ -127,8 +136,9 @@ TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "catalog": {"type": "string", "description": "Catalog name."},
+                    **_WAREHOUSE_ID_PARAM,
                 },
-                "required": ["catalog"],
+                "required": ["catalog", "warehouse_id"],
             },
         },
     },
@@ -142,8 +152,9 @@ TOOL_DEFINITIONS = [
                 "properties": {
                     "catalog": {"type": "string", "description": "Catalog name."},
                     "schema": {"type": "string", "description": "Schema name."},
+                    **_WAREHOUSE_ID_PARAM,
                 },
-                "required": ["catalog", "schema"],
+                "required": ["catalog", "schema", "warehouse_id"],
             },
         },
     },
@@ -158,8 +169,9 @@ TOOL_DEFINITIONS = [
                     "catalog": {"type": "string", "description": "Catalog name."},
                     "schema": {"type": "string", "description": "Schema name."},
                     "table": {"type": "string", "description": "Table name."},
+                    **_WAREHOUSE_ID_PARAM,
                 },
-                "required": ["catalog", "schema", "table"],
+                "required": ["catalog", "schema", "table", "warehouse_id"],
             },
         },
     },
@@ -178,8 +190,9 @@ TOOL_DEFINITIONS = [
                         "type": "integer",
                         "description": "Number of rows to return (1–100, default 10).",
                     },
+                    **_WAREHOUSE_ID_PARAM,
                 },
-                "required": ["catalog", "schema", "table"],
+                "required": ["catalog", "schema", "table", "warehouse_id"],
             },
         },
     },

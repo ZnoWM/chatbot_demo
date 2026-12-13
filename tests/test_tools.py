@@ -1,12 +1,14 @@
 import sys
 import os
+import json
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
-import json
 import pytest
 from tools import validate_identifier, validate_limit, execute_tool, list_warehouses
+
+WH = "warehouse-abc"
 
 
 # --- validate_identifier ---
@@ -45,43 +47,7 @@ def test_invalid_limits_rejected(bad):
         validate_limit(bad)
 
 
-# --- execute_tool dispatcher ---
-
-def test_execute_tool_show_catalogs():
-    with patch("tools.show_catalogs", return_value="cats") as m:
-        assert execute_tool("show_catalogs", {}) == "cats"
-    m.assert_called_once_with()
-
-
-def test_execute_tool_show_schemas():
-    with patch("tools.show_schemas", return_value="schemas") as m:
-        assert execute_tool("show_schemas", {"catalog": "main"}) == "schemas"
-    m.assert_called_once_with("main")
-
-
-def test_execute_tool_show_tables():
-    with patch("tools.show_tables", return_value="tables") as m:
-        assert execute_tool("show_tables", {"catalog": "main", "schema": "default"}) == "tables"
-    m.assert_called_once_with("main", "default")
-
-
-def test_execute_tool_describe_table():
-    with patch("tools.describe_table", return_value="cols") as m:
-        assert execute_tool("describe_table", {"catalog": "main", "schema": "default", "table": "users"}) == "cols"
-    m.assert_called_once_with("main", "default", "users")
-
-
-def test_execute_tool_select_data_default_limit():
-    with patch("tools.select_data", return_value="rows") as m:
-        assert execute_tool("select_data", {"catalog": "main", "schema": "default", "table": "users"}) == "rows"
-    m.assert_called_once_with("main", "default", "users", 10)
-
-
-def test_execute_tool_select_data_custom_limit():
-    with patch("tools.select_data", return_value="rows") as m:
-        execute_tool("select_data", {"catalog": "main", "schema": "default", "table": "users", "limit": 25})
-    m.assert_called_once_with("main", "default", "users", 25)
-
+# --- list_warehouses ---
 
 def test_list_warehouses_returns_json():
     mock_w = MagicMock()
@@ -109,10 +75,48 @@ def test_list_warehouses_empty():
     assert "No warehouses found" in result
 
 
+# --- execute_tool dispatcher ---
+
 def test_execute_tool_list_warehouses():
-    with patch("tools.list_warehouses", return_value="warehouses") as m:
-        assert execute_tool("list_warehouses", {}) == "warehouses"
+    with patch("tools.list_warehouses", return_value="whs") as m:
+        assert execute_tool("list_warehouses", {}) == "whs"
     m.assert_called_once_with()
+
+
+def test_execute_tool_show_catalogs():
+    with patch("tools.show_catalogs", return_value="cats") as m:
+        assert execute_tool("show_catalogs", {"warehouse_id": WH}) == "cats"
+    m.assert_called_once_with(WH)
+
+
+def test_execute_tool_show_schemas():
+    with patch("tools.show_schemas", return_value="schemas") as m:
+        execute_tool("show_schemas", {"catalog": "main", "warehouse_id": WH})
+    m.assert_called_once_with("main", WH)
+
+
+def test_execute_tool_show_tables():
+    with patch("tools.show_tables", return_value="tables") as m:
+        execute_tool("show_tables", {"catalog": "main", "schema": "default", "warehouse_id": WH})
+    m.assert_called_once_with("main", "default", WH)
+
+
+def test_execute_tool_describe_table():
+    with patch("tools.describe_table", return_value="cols") as m:
+        execute_tool("describe_table", {"catalog": "main", "schema": "default", "table": "users", "warehouse_id": WH})
+    m.assert_called_once_with("main", "default", "users", WH)
+
+
+def test_execute_tool_select_data_default_limit():
+    with patch("tools.select_data", return_value="rows") as m:
+        execute_tool("select_data", {"catalog": "main", "schema": "default", "table": "users", "warehouse_id": WH})
+    m.assert_called_once_with("main", "default", "users", WH, 10)
+
+
+def test_execute_tool_select_data_custom_limit():
+    with patch("tools.select_data", return_value="rows") as m:
+        execute_tool("select_data", {"catalog": "main", "schema": "default", "table": "users", "warehouse_id": WH, "limit": 25})
+    m.assert_called_once_with("main", "default", "users", WH, 25)
 
 
 def test_execute_tool_unknown():
