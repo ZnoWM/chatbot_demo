@@ -10,13 +10,30 @@ import app_diagnostics  # noqa: E402
 app_diagnostics.install_diagnostics()
 # --- end diagnostics bootstrap ---
 
+import time
 import streamlit as st
-import pandas as pd
 
 st.set_page_config(layout="wide", page_title="Chatbot demo")
 
 st.header("Chatbot demo")
-apps = st.slider("Number of apps", max_value=60, value=10)
-chart_data = pd.DataFrame({'y':[2 ** x for x in range(apps)]})
-st.bar_chart(chart_data, height=500, width=min(100+50*apps, 1000), 
-             x_label="Apps", y_label="Fun with data")
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"]):
+        st.write(msg["content"])
+
+def stream_response(text):
+    for word in text.split():
+        yield word + " "
+        time.sleep(0.05)
+
+if prompt := st.chat_input("Say something..."):
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    with st.chat_message("user"):
+        st.write(prompt)
+
+    with st.chat_message("assistant"):
+        response = st.write_stream(stream_response(prompt))
+    st.session_state.messages.append({"role": "assistant", "content": response})
