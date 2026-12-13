@@ -15,7 +15,40 @@ from logic import stream_llm_response
 
 st.set_page_config(layout="wide", page_title="Chatbot demo")
 
-st.header("Chatbot demo")
+col_title, col_help = st.columns([9, 1])
+with col_title:
+    st.header("Chatbot demo")
+with col_help:
+    with st.popover("ℹ️ Help"):
+        st.markdown("""
+**Databricks Assistant** — powered by Meta Llama 3.3 70B
+
+Ask me anything about your Databricks environment:
+
+**🗂 Catalog & Metadata**
+- Describe catalogs, schemas, and tables
+- Explain column types, constraints, and lineage
+- Find objects by name or pattern
+
+**⚙️ Clusters & Compute**
+- Describe cluster configurations and states
+- Compare cluster policies and node types
+- Advise on cluster sizing
+
+**📋 Jobs & Workflows**
+- Explain job definitions and schedules
+- Describe task dependencies and run history
+- Help diagnose job failures
+
+**📓 Notebooks**
+- Explain notebook code and logic
+- Suggest improvements or rewrites
+
+**🔍 General**
+- Write and explain SQL queries for Unity Catalog
+- Reference objects using full qualified names (`catalog.schema.table`)
+- Explain Databricks concepts and best practices
+        """)
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
