@@ -125,9 +125,10 @@ TOOL_DEFINITIONS = [
         "function": {
             "name": "display_table",
             "description": (
-                "Render a JSON array as a formatted table in the UI. "
-                "Use this whenever you have tabular data to show, especially for select_data results "
-                "and any list of structured objects (warehouses, tables, schemas, columns). "
+                "Render a JSON array as an interactive table in the UI. "
+                "Call this for EVERY list of objects or rows — select_data results, schemas, tables, "
+                "warehouses, columns, catalogs. This tool owns all data display: after calling it, "
+                "your text response must only add a brief one-sentence summary, never list the items again. "
                 "Pass the raw JSON string exactly as returned by the data tool."
             ),
             "parameters": {
