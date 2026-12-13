@@ -65,6 +65,8 @@ if prompt := st.chat_input("Say something..."):
 
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
-            content = run_agentic_loop(st.session_state.messages)
+            content, tables = run_agentic_loop(st.session_state.messages)
         response = st.write_stream(stream_response(content))
+        for table in tables:
+            st.dataframe(table, use_container_width=True)
     st.session_state.messages.append({"role": "assistant", "content": response})

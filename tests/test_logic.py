@@ -1,5 +1,6 @@
 import sys
 import os
+import json
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
@@ -25,35 +26,38 @@ def _tool_call_response(tool_calls):
     }
 
 
-def run_loop(messages, side_effects):
+def run_loop(messages, side_effects, tool_return="tool_result"):
     mock_client = MagicMock()
     mock_client.predict.side_effect = side_effects
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.execute_tool", return_value="tool_result"):
-            return run_agentic_loop(messages), mock_client
+        with patch("logic.execute_tool", return_value=tool_return):
+            content, tables = run_agentic_loop(messages)
+    return content, tables, mock_client
 
 
-# --- run_agentic_loop ---
+# --- run_agentic_loop: basic ---
 
 def test_returns_final_content():
-    content, _ = run_loop(
+    content, tables, _ = run_loop(
         [{"role": "user", "content": "hi"}],
         [_response("Hello world")],
     )
     assert content == "Hello world"
+    assert tables == []
 
 
 def test_empty_content_returns_empty_string():
-    content, _ = run_loop(
+    content, tables, _ = run_loop(
         [{"role": "user", "content": "hi"}],
         [_response("")],
     )
     assert content == ""
+    assert tables == []
 
 
 def test_system_prompt_prepended():
     messages = [{"role": "user", "content": "hello"}]
-    _, mock_client = run_loop(messages, [_response("ok")])
+    _, _, mock_client = run_loop(messages, [_response("ok")])
     sent = mock_client.predict.call_args[1]["inputs"]["messages"]
     assert sent[0] == {"role": "system", "content": SYSTEM_PROMPT}
     assert sent[1:] == messages
@@ -61,7 +65,7 @@ def test_system_prompt_prepended():
 
 def test_tools_passed_to_predict():
     from logic import TOOL_DEFINITIONS
-    _, mock_client = run_loop(
+    _, _, mock_client = run_loop(
         [{"role": "user", "content": "hi"}],
         [_response("ok")],
     )
@@ -69,6 +73,8 @@ def test_tools_passed_to_predict():
     assert inputs["tools"] == TOOL_DEFINITIONS
     assert inputs["tool_choice"] == "auto"
 
+
+# --- run_agentic_loop: tool call loop ---
 
 def test_tool_call_executes_and_loops():
     tool_call = {
@@ -83,11 +89,12 @@ def test_tool_call_executes_and_loops():
     ]
     with patch("logic.get_client", return_value=mock_client):
         with patch("logic.execute_tool", return_value="[catalogs]") as mock_tool:
-            result = run_agentic_loop([{"role": "user", "content": "show catalogs"}])
+            content, tables = run_agentic_loop([{"role": "user", "content": "show catalogs"}])
 
     mock_tool.assert_called_once_with("show_catalogs", {"warehouse_id": "wh-1"})
     assert mock_client.predict.call_count == 2
-    assert result == "Here are the catalogs"
+    assert content == "Here are the catalogs"
+    assert tables == []
 
 
 def test_tool_call_result_appended_to_messages():
@@ -128,6 +135,52 @@ def test_tool_validation_error_returned_as_message():
     second_call_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
     tool_result = next(m for m in second_call_messages if m.get("role") == "tool")
     assert "Error" in tool_result["content"]
+
+
+# --- run_agentic_loop: display_table ---
+
+def test_display_table_result_collected_as_table():
+    rows = [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}]
+    sentinel_result = f"__TABLE__:{json.dumps(rows)}"
+    tool_call = {
+        "id": "call_dt",
+        "type": "function",
+        "function": {"name": "display_table", "arguments": json.dumps({"data_json": json.dumps(rows)})},
+    }
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [
+        _tool_call_response([tool_call]),
+        _response("Here is the data."),
+    ]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value=sentinel_result):
+            content, tables = run_agentic_loop([{"role": "user", "content": "show data"}])
+
+    assert tables == [rows]
+    assert content == "Here is the data."
+
+
+def test_display_table_sends_placeholder_to_llm():
+    rows = [{"x": 1}]
+    sentinel_result = f"__TABLE__:{json.dumps(rows)}"
+    tool_call = {
+        "id": "call_dt",
+        "type": "function",
+        "function": {"name": "display_table", "arguments": json.dumps({"data_json": json.dumps(rows)})},
+    }
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [
+        _tool_call_response([tool_call]),
+        _response("Done"),
+    ]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value=sentinel_result):
+            run_agentic_loop([{"role": "user", "content": "hi"}])
+
+    second_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
+    tool_result = next(m for m in second_messages if m.get("role") == "tool")
+    assert "display" in tool_result["content"].lower()
+    assert "__TABLE__" not in tool_result["content"]
 
 
 # --- stream_response ---

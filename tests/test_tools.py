@@ -6,7 +6,7 @@ from unittest.mock import patch, MagicMock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
 import pytest
-from tools import validate_identifier, validate_limit, execute_tool, list_warehouses
+from tools import validate_identifier, validate_limit, execute_tool, list_warehouses, display_table, TABLE_SENTINEL
 
 WH = "warehouse-abc"
 
@@ -45,6 +45,31 @@ def test_valid_limits(val, expected):
 def test_invalid_limits_rejected(bad):
     with pytest.raises(ValueError):
         validate_limit(bad)
+
+
+# --- display_table ---
+
+def test_display_table_valid_array():
+    data = [{"id": 1, "name": "Alice"}]
+    result = display_table(json.dumps(data))
+    assert result.startswith(TABLE_SENTINEL)
+    assert json.loads(result[len(TABLE_SENTINEL):]) == data
+
+
+def test_display_table_invalid_json():
+    result = display_table("not json")
+    assert "Error" in result
+
+
+def test_display_table_non_array():
+    result = display_table(json.dumps({"key": "value"}))
+    assert "Error" in result
+
+
+def test_execute_tool_display_table():
+    with patch("tools.display_table", return_value="sentinel") as m:
+        execute_tool("display_table", {"data_json": "[]"})
+    m.assert_called_once_with("[]")
 
 
 # --- list_warehouses ---

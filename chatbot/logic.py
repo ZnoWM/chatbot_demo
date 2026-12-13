@@ -3,7 +3,7 @@ import time
 
 from mlflow.deployments import get_deploy_client
 
-from tools import TOOL_DEFINITIONS, execute_tool
+from tools import TOOL_DEFINITIONS, TABLE_SENTINEL, execute_tool
 
 MODEL = "databricks-meta-llama-3-3-70b-instruct"
 
@@ -14,7 +14,14 @@ SYSTEM_PROMPT = (
     "When referencing Databricks objects, use their full qualified names where relevant. "
     "Before executing any SQL tool for the first time in a conversation, call list_warehouses "
     "to discover available warehouses and pick the most appropriate running one. "
-    "Remember the warehouse ID and reuse it for all subsequent SQL tool calls in this conversation."
+    "Remember the warehouse ID and reuse it for all subsequent SQL tool calls in this conversation. "
+    "Format all responses using Markdown. "
+    "Whenever you have tabular data to show (results from select_data, list of warehouses, "
+    "list of tables, describe output, or any list of structured objects), always call "
+    "display_table with the raw JSON to render it as an interactive table in the UI — "
+    "never format it as markdown text. "
+    "Wrap all SQL statements in fenced code blocks with the 'sql' language tag. "
+    "Use bold headers to separate distinct sections in longer responses."
 )
 
 
@@ -22,9 +29,10 @@ def get_client():
     return get_deploy_client("databricks")
 
 
-def run_agentic_loop(messages: list) -> str:
+def run_agentic_loop(messages: list) -> tuple[str, list]:
     client = get_client()
     full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages)
+    tables = []
 
     while True:
         response = client.predict(
@@ -48,13 +56,16 @@ def run_agentic_loop(messages: list) -> str:
                     result = execute_tool(name, args)
                 except ValueError as e:
                     result = f"Error: {e}"
+                if result.startswith(TABLE_SENTINEL):
+                    tables.append(json.loads(result[len(TABLE_SENTINEL):]))
+                    result = "The table has been sent to the UI for display."
                 full_messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
                     "content": result,
                 })
         else:
-            return message.get("content") or ""
+            return message.get("content") or "", tables
 
 
 def stream_response(content: str):

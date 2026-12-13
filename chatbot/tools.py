@@ -5,6 +5,7 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementState
 
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z0-9_]+$")
+TABLE_SENTINEL = "__TABLE__:"
 
 _WAREHOUSE_ID_PARAM = {
     "warehouse_id": {
@@ -75,6 +76,16 @@ def select_data(catalog: str, schema: str, table: str, warehouse_id: str, limit:
     return _run_sql(f"SELECT * FROM {c}.{s}.{t} LIMIT {n}", warehouse_id)
 
 
+def display_table(data_json: str) -> str:
+    try:
+        data = json.loads(data_json)
+    except json.JSONDecodeError as e:
+        return f"Error: invalid JSON: {e}"
+    if not isinstance(data, list):
+        return "Error: data must be a JSON array."
+    return f"{TABLE_SENTINEL}{data_json}"
+
+
 def list_warehouses() -> str:
     client = WorkspaceClient()
     warehouses = [
@@ -91,6 +102,8 @@ def list_warehouses() -> str:
 
 
 def execute_tool(name: str, args: dict) -> str:
+    if name == "display_table":
+        return display_table(args["data_json"])
     if name == "list_warehouses":
         return list_warehouses()
     if name == "show_catalogs":
@@ -107,6 +120,28 @@ def execute_tool(name: str, args: dict) -> str:
 
 
 TOOL_DEFINITIONS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "display_table",
+            "description": (
+                "Render a JSON array as a formatted table in the UI. "
+                "Use this whenever you have tabular data to show, especially for select_data results "
+                "and any list of structured objects (warehouses, tables, schemas, columns). "
+                "Pass the raw JSON string exactly as returned by the data tool."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "data_json": {
+                        "type": "string",
+                        "description": "A JSON array string to render as a table.",
+                    }
+                },
+                "required": ["data_json"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
