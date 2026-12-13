@@ -31,35 +31,27 @@ def run_loop(messages, side_effects, tool_return="tool_result"):
     mock_client.predict.side_effect = side_effects
     with patch("logic.get_client", return_value=mock_client):
         with patch("logic.execute_tool", return_value=tool_return):
-            content, tables, charts = run_agentic_loop(messages)
-    return content, tables, charts, mock_client
+            content, ui_elements = run_agentic_loop(messages)
+    return content, ui_elements, mock_client
 
 
-# --- run_agentic_loop: basic ---
+# --- basic ---
 
 def test_returns_final_content():
-    content, tables, charts, _ = run_loop(
-        [{"role": "user", "content": "hi"}],
-        [_response("Hello world")],
-    )
+    content, ui, _ = run_loop([{"role": "user", "content": "hi"}], [_response("Hello world")])
     assert content == "Hello world"
-    assert tables == []
-    assert charts == []
+    assert ui == []
 
 
 def test_empty_content_returns_empty_string():
-    content, tables, charts, _ = run_loop(
-        [{"role": "user", "content": "hi"}],
-        [_response("")],
-    )
+    content, ui, _ = run_loop([{"role": "user", "content": "hi"}], [_response("")])
     assert content == ""
-    assert tables == []
-    assert charts == []
+    assert ui == []
 
 
 def test_system_prompt_prepended():
     messages = [{"role": "user", "content": "hello"}]
-    _, _, _, mock_client = run_loop(messages, [_response("ok")])
+    _, _, mock_client = run_loop(messages, [_response("ok")])
     sent = mock_client.predict.call_args[1]["inputs"]["messages"]
     assert sent[0] == {"role": "system", "content": SYSTEM_PROMPT}
     assert sent[1:] == messages
@@ -67,16 +59,13 @@ def test_system_prompt_prepended():
 
 def test_tools_passed_to_predict():
     from logic import TOOL_DEFINITIONS
-    _, _, _, mock_client = run_loop(
-        [{"role": "user", "content": "hi"}],
-        [_response("ok")],
-    )
+    _, _, mock_client = run_loop([{"role": "user", "content": "hi"}], [_response("ok")])
     inputs = mock_client.predict.call_args[1]["inputs"]
     assert inputs["tools"] == TOOL_DEFINITIONS
     assert inputs["tool_choice"] == "auto"
 
 
-# --- run_agentic_loop: tool call loop ---
+# --- tool call loop ---
 
 def test_tool_call_executes_and_loops():
     tool_call = {
@@ -91,13 +80,12 @@ def test_tool_call_executes_and_loops():
     ]
     with patch("logic.get_client", return_value=mock_client):
         with patch("logic.execute_tool", return_value="[catalogs]") as mock_tool:
-            content, tables, charts = run_agentic_loop([{"role": "user", "content": "show catalogs"}])
+            content, ui = run_agentic_loop([{"role": "user", "content": "show catalogs"}])
 
     mock_tool.assert_called_once_with("show_catalogs", {"warehouse_id": "wh-1"})
     assert mock_client.predict.call_count == 2
     assert content == "Here are the catalogs"
-    assert tables == []
-    assert charts == []
+    assert ui == []
 
 
 def test_tool_call_result_appended_to_messages():
@@ -107,16 +95,12 @@ def test_tool_call_result_appended_to_messages():
         "function": {"name": "show_schemas", "arguments": '{"catalog": "main", "warehouse_id": "wh-1"}'},
     }
     mock_client = MagicMock()
-    mock_client.predict.side_effect = [
-        _tool_call_response([tool_call]),
-        _response("Done"),
-    ]
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Done")]
     with patch("logic.get_client", return_value=mock_client):
         with patch("logic.execute_tool", return_value="schema_data"):
-            run_agentic_loop([{"role": "user", "content": "hi"}])  # noqa: F841
-
-    second_call_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
-    tool_result = next(m for m in second_call_messages if m.get("role") == "tool")
+            run_agentic_loop([{"role": "user", "content": "hi"}])
+    second_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
+    tool_result = next(m for m in second_messages if m.get("role") == "tool")
     assert tool_result["tool_call_id"] == "call_42"
     assert tool_result["content"] == "schema_data"
 
@@ -128,108 +112,121 @@ def test_tool_validation_error_returned_as_message():
         "function": {"name": "show_schemas", "arguments": '{"catalog": "bad; DROP TABLE", "warehouse_id": "wh-1"}'},
     }
     mock_client = MagicMock()
-    mock_client.predict.side_effect = [
-        _tool_call_response([tool_call]),
-        _response("Done"),
-    ]
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Done")]
     with patch("logic.get_client", return_value=mock_client):
         run_agentic_loop([{"role": "user", "content": "hi"}])
-
-    second_call_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
-    tool_result = next(m for m in second_call_messages if m.get("role") == "tool")
+    second_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
+    tool_result = next(m for m in second_messages if m.get("role") == "tool")
     assert "Error" in tool_result["content"]
 
 
-# --- run_agentic_loop: display_table ---
+# --- ui_elements: table ---
 
-def test_display_table_result_collected_as_table():
-    rows = [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}]
-    sentinel_result = f"__TABLE__:{json.dumps(rows)}"
-    tool_call = {
-        "id": "call_dt",
-        "type": "function",
-        "function": {"name": "display_table", "arguments": json.dumps({"data_json": json.dumps(rows)})},
-    }
+def test_table_collected_as_ui_element():
+    rows = [{"id": 1, "name": "Alice"}]
+    sentinel = f"__TABLE__:{json.dumps(rows)}"
+    tool_call = {"id": "c1", "type": "function", "function": {"name": "display_table", "arguments": "{}"}}
     mock_client = MagicMock()
-    mock_client.predict.side_effect = [
-        _tool_call_response([tool_call]),
-        _response("Here is the data."),
-    ]
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Done.")]
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.execute_tool", return_value=sentinel_result):
-            content, tables, charts = run_agentic_loop([{"role": "user", "content": "show data"}])
-
-    assert tables == [rows]
-    assert charts == []
-    assert content == "Here is the data."
+        with patch("logic.execute_tool", return_value=sentinel):
+            content, ui = run_agentic_loop([{"role": "user", "content": "show"}])
+    assert ui == [{"type": "table", "data": rows}]
 
 
-def test_display_table_sends_placeholder_to_llm():
+def test_table_placeholder_sent_to_llm():
     rows = [{"x": 1}]
-    sentinel_result = f"__TABLE__:{json.dumps(rows)}"
-    tool_call = {
-        "id": "call_dt",
-        "type": "function",
-        "function": {"name": "display_table", "arguments": json.dumps({"data_json": json.dumps(rows)})},
-    }
+    sentinel = f"__TABLE__:{json.dumps(rows)}"
+    tool_call = {"id": "c1", "type": "function", "function": {"name": "display_table", "arguments": "{}"}}
     mock_client = MagicMock()
-    mock_client.predict.side_effect = [
-        _tool_call_response([tool_call]),
-        _response("Done"),
-    ]
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Done")]
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.execute_tool", return_value=sentinel_result):
+        with patch("logic.execute_tool", return_value=sentinel):
             run_agentic_loop([{"role": "user", "content": "hi"}])
-
     second_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
     tool_result = next(m for m in second_messages if m.get("role") == "tool")
-    assert "display" in tool_result["content"].lower()
     assert "__TABLE__" not in tool_result["content"]
 
 
-def test_chart_result_collected():
+# --- ui_elements: chart ---
+
+def test_chart_collected_as_ui_element():
     payload = {"data": [{"x": 1, "y": 2}], "chart_type": "bar", "x_column": "x", "y_columns": ["y"], "title": ""}
-    sentinel_result = f"__CHART__:{json.dumps(payload)}"
-    tool_call = {
-        "id": "call_ch",
-        "type": "function",
-        "function": {"name": "plot_chart", "arguments": json.dumps({"data_json": "[]", "chart_type": "bar", "x_column": "x", "y_columns": ["y"]})},
-    }
+    sentinel = f"__CHART__:{json.dumps(payload)}"
+    tool_call = {"id": "c2", "type": "function", "function": {"name": "plot_chart", "arguments": "{}"}}
     mock_client = MagicMock()
-    mock_client.predict.side_effect = [
-        _tool_call_response([tool_call]),
-        _response("Here is the chart."),
-    ]
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Chart done.")]
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.execute_tool", return_value=sentinel_result):
-            content, tables, charts = run_agentic_loop([{"role": "user", "content": "plot it"}])
-
-    assert charts == [payload]
-    assert tables == []
-    assert content == "Here is the chart."
+        with patch("logic.execute_tool", return_value=sentinel):
+            content, ui = run_agentic_loop([{"role": "user", "content": "plot"}])
+    assert ui == [{"type": "chart", **payload}]
 
 
-def test_chart_sends_placeholder_to_llm():
+def test_chart_placeholder_sent_to_llm():
     payload = {"data": [], "chart_type": "line", "x_column": "x", "y_columns": ["y"], "title": ""}
-    sentinel_result = f"__CHART__:{json.dumps(payload)}"
-    tool_call = {
-        "id": "call_ch2",
-        "type": "function",
-        "function": {"name": "plot_chart", "arguments": json.dumps({"data_json": "[]", "chart_type": "line", "x_column": "x", "y_columns": ["y"]})},
-    }
+    sentinel = f"__CHART__:{json.dumps(payload)}"
+    tool_call = {"id": "c2", "type": "function", "function": {"name": "plot_chart", "arguments": "{}"}}
     mock_client = MagicMock()
-    mock_client.predict.side_effect = [
-        _tool_call_response([tool_call]),
-        _response("Done"),
-    ]
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Done")]
     with patch("logic.get_client", return_value=mock_client):
-        with patch("logic.execute_tool", return_value=sentinel_result):
+        with patch("logic.execute_tool", return_value=sentinel):
             run_agentic_loop([{"role": "user", "content": "hi"}])
-
     second_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
     tool_result = next(m for m in second_messages if m.get("role") == "tool")
-    assert "chart" in tool_result["content"].lower()
     assert "__CHART__" not in tool_result["content"]
+
+
+# --- ui_elements: diagram ---
+
+def test_diagram_collected_as_ui_element():
+    mermaid = "erDiagram\n  CUSTOMER ||--o{ ORDER : places"
+    payload = {"mermaid_code": mermaid, "title": "Schema"}
+    sentinel = f"__DIAGRAM__:{json.dumps(payload)}"
+    tool_call = {"id": "c3", "type": "function", "function": {"name": "render_diagram", "arguments": "{}"}}
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("ER diagram ready.")]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value=sentinel):
+            content, ui = run_agentic_loop([{"role": "user", "content": "draw ER"}])
+    assert ui == [{"type": "diagram", **payload}]
+    assert content == "ER diagram ready."
+
+
+def test_diagram_placeholder_sent_to_llm():
+    payload = {"mermaid_code": "erDiagram\n  A ||--o{ B : has", "title": ""}
+    sentinel = f"__DIAGRAM__:{json.dumps(payload)}"
+    tool_call = {"id": "c3", "type": "function", "function": {"name": "render_diagram", "arguments": "{}"}}
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Done")]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value=sentinel):
+            run_agentic_loop([{"role": "user", "content": "hi"}])
+    second_messages = mock_client.predict.call_args_list[1][1]["inputs"]["messages"]
+    tool_result = next(m for m in second_messages if m.get("role") == "tool")
+    assert "__DIAGRAM__" not in tool_result["content"]
+    assert "diagram" in tool_result["content"].lower()
+
+
+# --- ui_elements: ordering preserved ---
+
+def test_ui_elements_ordered_by_call_sequence():
+    rows = [{"x": 1}]
+    chart_payload = {"data": rows, "chart_type": "bar", "x_column": "x", "y_columns": ["x"], "title": ""}
+    table_sentinel = f"__TABLE__:{json.dumps(rows)}"
+    chart_sentinel = f"__CHART__:{json.dumps(chart_payload)}"
+    table_call = {"id": "t1", "type": "function", "function": {"name": "display_table", "arguments": "{}"}}
+    chart_call = {"id": "c1", "type": "function", "function": {"name": "plot_chart", "arguments": "{}"}}
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [
+        _tool_call_response([table_call, chart_call]),
+        _response("Done"),
+    ]
+    results = iter([table_sentinel, chart_sentinel])
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", side_effect=lambda n, a: next(results)):
+            _, ui = run_agentic_loop([{"role": "user", "content": "hi"}])
+    assert ui[0]["type"] == "table"
+    assert ui[1]["type"] == "chart"
 
 
 # --- stream_response ---

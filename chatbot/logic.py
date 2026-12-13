@@ -3,28 +3,26 @@ import time
 
 from mlflow.deployments import get_deploy_client
 
-from tools import TOOL_DEFINITIONS, TABLE_SENTINEL, CHART_SENTINEL, execute_tool
+from tools import TOOL_DEFINITIONS, TABLE_SENTINEL, CHART_SENTINEL, DIAGRAM_SENTINEL, execute_tool
 
 MODEL = "databricks-meta-llama-3-3-70b-instruct"
 
 SYSTEM_PROMPT = (
-    "You are a Databricks assistant. You help users interact with Databricks objects: "
-    "describing, selecting, and manipulating catalogs, schemas, tables, clusters, jobs, "
-    "notebooks, and other Databricks resources. Be concise and precise. "
-    "When referencing Databricks objects, use their full qualified names where relevant. "
-    "Before executing any SQL tool for the first time in a conversation, call list_warehouses "
-    "to discover available warehouses and pick the most appropriate running one. "
-    "Remember the warehouse ID and reuse it for all subsequent SQL tool calls in this conversation. "
-    "Format all responses using Markdown. "
-    "Whenever you have a list of objects or rows to show (results from select_data, "
-    "show_schemas, show_tables, show_catalogs, describe_table, list_warehouses, or any "
-    "structured data), you MUST call display_table with the raw JSON first. "
-    "Your text response must then contain only a single brief sentence summarising what "
-    "was found (e.g. 'Found 15 schemas in catalog samples.' or 'Here are the results:'). "
-    "Never enumerate or list individual items in your text — the table handles all data display. "
-    "Use plot_chart ONLY when the user explicitly asks to visualize, plot, draw a graph, or create a chart — never call it automatically for data results. "
-    "Wrap all SQL statements in fenced code blocks with the 'sql' language tag. "
-    "Use bold headers to separate distinct sections in longer responses."
+    "You are a Databricks assistant. Help users interact with Databricks objects: "
+    "catalogs, schemas, tables, clusters, jobs, notebooks. Be concise and precise. "
+    "Use full qualified names (catalog.schema.table) where relevant. "
+    "Before any SQL tool call, call list_warehouses once to pick a running warehouse; "
+    "reuse that warehouse_id for all subsequent SQL calls. "
+    "Format responses in Markdown. "
+    "For any list of objects or rows: call display_table with the raw JSON, "
+    "then write only one brief summary sentence — never enumerate items in text. "
+    "Call plot_chart only when the user explicitly asks to plot or visualize data. "
+    "When building a chart: (1) call describe_table on relevant tables to learn column names and types, "
+    "(2) write a SQL query with appropriate aggregation (GROUP BY, COUNT, SUM, AVG, etc.) for the requested visualization, "
+    "(3) execute it with run_query, (4) call plot_chart with the results. "
+    "Use select_data only for raw row previews, not for chart data. "
+    "Call render_diagram only when the user explicitly asks for a diagram or ER diagram. "
+    "Wrap SQL in ```sql code blocks."
 )
 
 
@@ -32,21 +30,39 @@ def get_client():
     return get_deploy_client("databricks")
 
 
-def run_agentic_loop(messages: list) -> tuple[str, list, list]:
+_MAX_RETRIES = 1
+
+
+def _predict(client, full_messages: list) -> dict:
+    for attempt in range(_MAX_RETRIES + 1):
+        try:
+            return client.predict(
+                endpoint=MODEL,
+                inputs={
+                    "messages": full_messages,
+                    "tools": TOOL_DEFINITIONS,
+                    "tool_choice": "auto",
+                },
+            )
+        except Exception as e:
+            if attempt < _MAX_RETRIES and "400" in str(e):
+                time.sleep(1)
+                continue
+            raise RuntimeError(
+                "The model returned an unexpected response. "
+                "Please try rephrasing your request or try again."
+            ) from e
+
+
+def run_agentic_loop(messages: list) -> tuple[str, list]:
+    """Return (content, ui_elements) where ui_elements is an ordered list of
+    {"type": "table"|"chart"|"diagram", ...} dicts to render after the text."""
     client = get_client()
     full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages)
-    tables = []
-    charts = []
+    ui_elements = []
 
     while True:
-        response = client.predict(
-            endpoint=MODEL,
-            inputs={
-                "messages": full_messages,
-                "tools": TOOL_DEFINITIONS,
-                "tool_choice": "auto",
-            },
-        )
+        response = _predict(client, full_messages)
         choice = response["choices"][0]
         message = choice["message"]
         finish_reason = choice.get("finish_reason")
@@ -61,18 +77,21 @@ def run_agentic_loop(messages: list) -> tuple[str, list, list]:
                 except ValueError as e:
                     result = f"Error: {e}"
                 if result.startswith(TABLE_SENTINEL):
-                    tables.append(json.loads(result[len(TABLE_SENTINEL):]))
+                    ui_elements.append({"type": "table", "data": json.loads(result[len(TABLE_SENTINEL):])})
                     result = "The table has been sent to the UI for display."
                 elif result.startswith(CHART_SENTINEL):
-                    charts.append(json.loads(result[len(CHART_SENTINEL):]))
+                    ui_elements.append({"type": "chart", **json.loads(result[len(CHART_SENTINEL):])})
                     result = "The chart has been sent to the UI for display."
+                elif result.startswith(DIAGRAM_SENTINEL):
+                    ui_elements.append({"type": "diagram", **json.loads(result[len(DIAGRAM_SENTINEL):])})
+                    result = "The diagram has been sent to the UI for display."
                 full_messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
                     "content": result,
                 })
         else:
-            return message.get("content") or "", tables, charts
+            return message.get("content") or "", ui_elements
 
 
 def stream_response(content: str):

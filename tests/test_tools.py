@@ -6,7 +6,9 @@ from unittest.mock import patch, MagicMock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
 import pytest
-from tools import validate_identifier, validate_limit, execute_tool, list_warehouses, display_table, plot_chart, TABLE_SENTINEL, CHART_SENTINEL
+from tools import (validate_identifier, validate_limit, execute_tool, list_warehouses,
+                   display_table, plot_chart, render_diagram, run_query,
+                   TABLE_SENTINEL, CHART_SENTINEL, DIAGRAM_SENTINEL)
 
 WH = "warehouse-abc"
 
@@ -112,6 +114,79 @@ def test_execute_tool_plot_chart():
     with patch("tools.plot_chart", return_value="chart") as m:
         execute_tool("plot_chart", {"data_json": "[]", "chart_type": "bar", "x_column": "x", "y_columns": ["y"]})
     m.assert_called_once_with("[]", "bar", "x", ["y"], "")
+
+
+# --- run_query ---
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM main.default.users",
+    "select count(*) from orders",
+    "WITH cte AS (SELECT 1) SELECT * FROM cte",
+    "  SELECT id, COUNT(*) FROM orders GROUP BY id",
+])
+def test_run_query_allows_select(sql):
+    with patch("tools._run_sql", return_value="[]") as mock_sql:
+        result = run_query(sql, "wh-1")
+    mock_sql.assert_called_once_with(sql, "wh-1")
+    assert result == "[]"
+
+
+@pytest.mark.parametrize("sql", [
+    "DROP TABLE users",
+    "INSERT INTO t VALUES (1)",
+    "UPDATE t SET x=1",
+    "DELETE FROM t",
+    "; SELECT 1",
+])
+def test_run_query_blocks_non_select(sql):
+    result = run_query(sql, "wh-1")
+    assert "Error" in result
+
+
+def test_execute_tool_run_query():
+    with patch("tools.run_query", return_value="rows") as m:
+        execute_tool("run_query", {"sql": "SELECT 1", "warehouse_id": "wh-1"})
+    m.assert_called_once_with("SELECT 1", "wh-1")
+
+
+# --- render_diagram ---
+
+def test_render_diagram_valid():
+    code = "erDiagram\n  CUSTOMER ||--o{ ORDER : places"
+    result = render_diagram(code, "My ER")
+    assert result.startswith(DIAGRAM_SENTINEL)
+    payload = json.loads(result[len(DIAGRAM_SENTINEL):])
+    assert payload["mermaid_code"] == code
+    assert payload["title"] == "My ER"
+
+
+def test_render_diagram_no_title():
+    code = "erDiagram\n  A ||--o{ B : has"
+    result = render_diagram(code)
+    payload = json.loads(result[len(DIAGRAM_SENTINEL):])
+    assert payload["title"] == ""
+
+
+def test_render_diagram_empty_code():
+    result = render_diagram("   ")
+    assert "Error" in result
+
+
+def test_render_diagram_empty_string():
+    result = render_diagram("")
+    assert "Error" in result
+
+
+def test_execute_tool_render_diagram():
+    with patch("tools.render_diagram", return_value="diag") as m:
+        execute_tool("render_diagram", {"mermaid_code": "erDiagram\n  A ||--o{ B : has", "title": "T"})
+    m.assert_called_once_with("erDiagram\n  A ||--o{ B : has", "T")
+
+
+def test_execute_tool_render_diagram_no_title():
+    with patch("tools.render_diagram", return_value="diag") as m:
+        execute_tool("render_diagram", {"mermaid_code": "erDiagram"})
+    m.assert_called_once_with("erDiagram", "")
 
 
 # --- list_warehouses ---

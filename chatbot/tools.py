@@ -5,8 +5,10 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementState
 
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z0-9_]+$")
+_SELECT_RE = re.compile(r"^\s*(WITH|SELECT)\b", re.IGNORECASE)
 TABLE_SENTINEL = "__TABLE__:"
 CHART_SENTINEL = "__CHART__:"
+DIAGRAM_SENTINEL = "__DIAGRAM__:"
 _ALLOWED_CHART_TYPES = {"bar", "line", "area", "scatter"}
 
 _WAREHOUSE_ID_PARAM = {
@@ -78,6 +80,12 @@ def select_data(catalog: str, schema: str, table: str, warehouse_id: str, limit:
     return _run_sql(f"SELECT * FROM {c}.{s}.{t} LIMIT {n}", warehouse_id)
 
 
+def run_query(sql: str, warehouse_id: str) -> str:
+    if not _SELECT_RE.match(sql):
+        return "Error: only SELECT (or WITH ... SELECT) queries are allowed."
+    return _run_sql(sql, warehouse_id)
+
+
 def display_table(data_json: str) -> str:
     try:
         data = json.loads(data_json)
@@ -109,6 +117,13 @@ def plot_chart(data_json: str, chart_type: str, x_column: str, y_columns: list, 
     return f"{CHART_SENTINEL}{json.dumps(payload)}"
 
 
+def render_diagram(mermaid_code: str, title: str = "") -> str:
+    if not mermaid_code or not mermaid_code.strip():
+        return "Error: mermaid_code must not be empty."
+    payload = {"mermaid_code": mermaid_code.strip(), "title": title}
+    return f"{DIAGRAM_SENTINEL}{json.dumps(payload)}"
+
+
 def list_warehouses() -> str:
     client = WorkspaceClient()
     warehouses = [
@@ -125,6 +140,10 @@ def list_warehouses() -> str:
 
 
 def execute_tool(name: str, args: dict) -> str:
+    if name == "run_query":
+        return run_query(args["sql"], args["warehouse_id"])
+    if name == "render_diagram":
+        return render_diagram(args["mermaid_code"], args.get("title", ""))
     if name == "plot_chart":
         return plot_chart(
             args["data_json"],
@@ -151,6 +170,29 @@ def execute_tool(name: str, args: dict) -> str:
 
 
 TOOL_DEFINITIONS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_query",
+            "description": (
+                "Execute a custom SELECT SQL query and return the results as JSON. "
+                "Use this (not select_data) when building chart or aggregated data: "
+                "write a query with GROUP BY, COUNT, SUM, AVG, etc. suited to the visualization. "
+                "Only SELECT and WITH...SELECT (CTE) statements are allowed."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sql": {
+                        "type": "string",
+                        "description": "A SELECT SQL statement, optionally with GROUP BY / aggregations.",
+                    },
+                    **_WAREHOUSE_ID_PARAM,
+                },
+                "required": ["sql", "warehouse_id"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -211,6 +253,36 @@ TOOL_DEFINITIONS = [
                     },
                 },
                 "required": ["data_json", "chart_type", "x_column", "y_columns"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "render_diagram",
+            "description": (
+                "Render a Mermaid diagram in the UI. "
+                "Use ONLY when the user explicitly asks for a diagram, ER diagram, or relationship visualization. "
+                "For ER diagrams: start with 'erDiagram', call describe_table first to learn columns and types, "
+                "infer foreign keys from columns named <other_table>_id or <other_table>Id, "
+                "use cardinality: ||--o{ one-to-many nullable FK, ||--|{ one-to-many required FK, "
+                "||--|| one-to-one, }o--o{ many-to-many. "
+                "Define entities with columns in curly braces: TYPE name. "
+                "After calling, write only a brief sentence in your text response."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mermaid_code": {
+                        "type": "string",
+                        "description": "Valid Mermaid diagram code, starting with the diagram type (e.g. erDiagram, flowchart TD).",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional diagram title shown above the diagram.",
+                    },
+                },
+                "required": ["mermaid_code"],
             },
         },
     },
