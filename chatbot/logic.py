@@ -74,7 +74,7 @@ def run_agentic_loop(messages: list) -> tuple[str, list]:
                 args = json.loads(tool_call["function"]["arguments"])
                 try:
                     result = execute_tool(name, args)
-                except ValueError as e:
+                except Exception as e:
                     result = f"Error: {e}"
                 if result.startswith(TABLE_SENTINEL):
                     ui_elements.append({"type": "table", "data": json.loads(result[len(TABLE_SENTINEL):])})

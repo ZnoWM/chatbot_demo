@@ -39,14 +39,20 @@ def validate_limit(value) -> int:
 
 
 def _run_sql(statement: str, warehouse_id: str) -> str:
-    if not warehouse_id:
-        return "Error: warehouse_id is required. Call list_warehouses to discover available warehouses."
-    client = WorkspaceClient()
-    result = client.statement_execution.execute_statement(
-        warehouse_id=warehouse_id,
-        statement=statement,
-        wait_timeout="30s",
-    )
+    if not warehouse_id or "<" in warehouse_id or ">" in warehouse_id:
+        return (
+            "Error: warehouse_id is missing or is a placeholder. "
+            "Call list_warehouses to get real warehouse IDs, then retry with an actual ID."
+        )
+    try:
+        client = WorkspaceClient()
+        result = client.statement_execution.execute_statement(
+            warehouse_id=warehouse_id,
+            statement=statement,
+            wait_timeout="30s",
+        )
+    except Exception as e:
+        return f"Error executing SQL: {e}"
     if result.status.state != StatementState.SUCCEEDED:
         return f"Error: {result.status.error.message}"
     if not result.result or not result.result.data_array:
