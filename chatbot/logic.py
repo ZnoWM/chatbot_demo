@@ -34,7 +34,10 @@ SYSTEM_PROMPT = (
     "use run_task for chart building, ER diagrams, schema exploration spanning multiple tables, "
     "and any task that needs 3 or more tool calls. "
     "Simple single lookups (show_catalogs, show_schemas, show_tables, list_warehouses) can be called directly. "
-    "Write run_task instructions as self-contained: include catalog, schema, table names, and the exact user request. "
+    "When delegating to run_task: always use the exact catalog.schema.table names already established "
+    "in this conversation — never ask the subagent to discover them from scratch. "
+    "If a previous turn identified bakehouse.sales.sales_transactions, write that full name in the task. "
+    "Never re-search for objects the conversation has already found. "
     "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
     "Include ALL tables that belong to the schema — never drop tables to save space. "
@@ -132,7 +135,9 @@ _RUN_TASK_DEFINITION = {
             "Any tables, charts, or diagrams it produces surface automatically in the UI. "
             "Use for: chart building, ER diagrams, schema exploration spanning multiple tables, "
             "and any task requiring 3 or more tool calls. "
-            "Write the task as a self-contained instruction with all relevant names and context."
+            "CRITICAL: the subagent has NO conversation history. "
+            "Always include the exact fully-qualified names (catalog.schema.table) from the current "
+            "conversation — never let the subagent discover them from scratch."
         ),
         "parameters": {
             "type": "object",
@@ -140,8 +145,10 @@ _RUN_TASK_DEFINITION = {
                 "task": {
                     "type": "string",
                     "description": (
-                        "Full description of what to do. Include catalog, schema, table names, "
-                        "and the user's exact request so the subagent needs no extra context."
+                        "Self-contained instruction. MUST include the exact catalog.schema.table "
+                        "names already identified in this conversation — do not write vague names "
+                        "like 'sales_transactions'; write 'bakehouse.sales.sales_transactions'. "
+                        "Include the user's exact request and any relevant filters or context."
                     ),
                 },
                 "warehouse_id": {
