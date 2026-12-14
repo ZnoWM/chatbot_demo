@@ -246,7 +246,8 @@ TOOL_DEFINITIONS = [
                 "Call this for EVERY list of objects or rows — select_data results, schemas, tables, "
                 "warehouses, columns, catalogs. This tool owns all data display: after calling it, "
                 "your text response must only add a brief one-sentence summary, never list the items again. "
-                "Pass the raw JSON string exactly as returned by the data tool."
+                "Pass the raw JSON string exactly as returned by the data tool. "
+                "Do NOT call this when you are about to call plot_chart with the same data — the chart replaces the table."
             ),
             "parameters": {
                 "type": "object",

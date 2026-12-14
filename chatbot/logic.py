@@ -26,6 +26,7 @@ SYSTEM_PROMPT = (
     "When building a chart: (1) call describe_table on relevant tables to learn column names and types, "
     "(2) write a SQL query with appropriate aggregation (GROUP BY, COUNT, SUM, AVG, etc.) for the requested visualization, "
     "(3) execute it with run_query, (4) call plot_chart with the results. "
+    "When calling plot_chart, do NOT also call display_table with the same data — the chart is the display. "
     "Use select_data only for raw row previews, not for chart data. "
     "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
