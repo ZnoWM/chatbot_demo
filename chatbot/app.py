@@ -65,8 +65,10 @@ if "messages" not in st.session_state:
 # This prevents double-rendering: elements are shown live during the turn, then
 # stored for history replay only on the *next* rerun.
 if "pending_ui_idx" in st.session_state:
-    _idx = st.session_state.pop("pending_ui_idx")
-    _pending = st.session_state.pop("pending_ui_data")
+    _idx = st.session_state["pending_ui_idx"]
+    _pending = st.session_state["pending_ui_data"]
+    del st.session_state["pending_ui_idx"]
+    del st.session_state["pending_ui_data"]
     if 0 <= _idx < len(st.session_state.messages):
         st.session_state.messages[_idx]["_ui"] = _pending
 
@@ -119,7 +121,12 @@ def _tool_label(name: str, args: dict) -> str:
     return prefix + (f"{base}: {obj}" if obj else base)
 
 
-def _render_ui_element(elem: dict):
+# Fresh on every Streamlit rerun — guards against rendering the same diagram twice
+# in a single execution pass, regardless of which code path called _render_ui_element.
+_diagrams_shown_this_pass: list[str] = []
+
+
+def _render_ui_element(elem: dict, _diag_seen: list = _diagrams_shown_this_pass):
     t = elem["type"]
     if t == "table":
         st.dataframe(elem["data"], use_container_width=True)
@@ -133,13 +140,16 @@ def _render_ui_element(elem: dict):
         fn = _CHART_FNS.get(elem["chart_type"], st.bar_chart)
         fn(df, x=elem["x_column"], y=elem["y_columns"], use_container_width=True)
     elif t == "diagram":
+        mermaid_code = elem["mermaid_code"]
+        if mermaid_code in _diag_seen:
+            return
+        _diag_seen.append(mermaid_code)
         if elem.get("title"):
             st.caption(elem["title"])
-        mermaid_code = elem["mermaid_code"]
         b64 = base64.urlsafe_b64encode(mermaid_code.encode()).decode()
         ink_url = f"https://mermaid.ink/svg/{b64}"
         st.markdown(
-            '<div style="width:100%;height:480px;">'
+            '<div style="width:100%;height:480px;background:#f0f4f8;border-radius:6px;">'
             f'<a href="{ink_url}" target="_blank"'
             ' title="Click to open full SVG in a new tab"'
             ' style="display:block;height:100%;">'
