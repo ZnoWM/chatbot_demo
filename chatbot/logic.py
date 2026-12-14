@@ -12,9 +12,6 @@ SYSTEM_PROMPT = (
     "You are a Databricks assistant. Help users interact with Databricks objects: "
     "catalogs, schemas, tables, clusters, jobs, notebooks. Be concise and precise. "
     "Use full qualified names (catalog.schema.table) where relevant. "
-    "Warehouse discovery: call list_warehouses DIRECTLY (not via run_task) once per session "
-    "if no warehouse is known; then pass the found id to every run_task call. "
-    "Never call list_warehouses inside run_task when the warehouse_id is already known. "
     "Name resolution: if a catalog, schema, or table name the user provided does not exist, "
     "call the appropriate listing tool (show_catalogs, show_schemas, show_tables) to find the closest match. "
     "For read-only operations (describe, query, diagram, preview): silently substitute the closest match and proceed — "
@@ -48,10 +45,7 @@ SYSTEM_PROMPT = (
     "never call it if you have already delegated the diagram work to run_task — the subagent handles it. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
     "Include ALL tables that belong to the schema — never drop tables to save space. "
-    "Per entity always include the primary key column (usually the first column or one ending in ID/_id). "
-    "Also include FK columns (ending in ID, _id, Id, or _ID). "
-    "Omit all other regular attributes (names, dates, amounts, etc.) — this keeps entities compact. "
-    "Add other columns only when the user explicitly asks. "
+    "Include all columns for each entity — Python will automatically keep only key columns. "
     "Infer FK relationships from those columns; use 'one_to_many' for nullable FKs. "
     "NEVER output or echo Mermaid code as text — always use render_er_diagram; "
     "after calling it write only one brief sentence. "
@@ -203,12 +197,16 @@ def run_agentic_loop(
     {"type": "table"|"chart"|"diagram", ...} dicts to render after the text."""
     client = get_client()
     tools = TOOL_DEFINITIONS if _is_subagent else MAIN_TOOL_DEFINITIONS
-    if warehouse_id:
-        # Remove list_warehouses once a warehouse is known — prevents redundant calls
-        tools = [t for t in tools if t["function"]["name"] != "list_warehouses"]
     system_content = SYSTEM_PROMPT
     if warehouse_id:
+        # Remove list_warehouses — LLM cannot call a tool it isn't offered
+        tools = [t for t in tools if t["function"]["name"] != "list_warehouses"]
         system_content += f" Active SQL warehouse: {warehouse_id}. Use it for all SQL calls."
+    else:
+        system_content += (
+            " Call list_warehouses DIRECTLY (not via run_task) if no warehouse is known;"
+            " then pass the found id to every run_task call."
+        )
     full_messages = [{"role": "system", "content": system_content}] + [
         {"role": m["role"], "content": m["content"]} for m in messages
     ]

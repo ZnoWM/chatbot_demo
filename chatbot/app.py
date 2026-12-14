@@ -61,6 +61,15 @@ Ask me anything about your Databricks environment:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
+# Incorporate ui_elements queued by the previous turn into the message history.
+# This prevents double-rendering: elements are shown live during the turn, then
+# stored for history replay only on the *next* rerun.
+if "pending_ui_idx" in st.session_state:
+    _idx = st.session_state.pop("pending_ui_idx")
+    _pending = st.session_state.pop("pending_ui_data")
+    if 0 <= _idx < len(st.session_state.messages):
+        st.session_state.messages[_idx]["_ui"] = _pending
+
 _ctx_limit = _TRIM_THRESHOLD_CHARS // 4
 with st.sidebar:
     st.caption("Context window")
@@ -177,6 +186,10 @@ if prompt := st.chat_input("Say something..."):
             st.error(str(e))
             response = str(e)
             ui_elements = []
-    st.session_state.messages.append({"role": "assistant", "content": response, "_ui": ui_elements})
+    # Store WITHOUT _ui for now; elements will be attached on the next rerun
+    # so the history loop doesn't double-render what was just shown live.
+    st.session_state.messages.append({"role": "assistant", "content": response})
+    st.session_state["pending_ui_idx"] = len(st.session_state.messages) - 1
+    st.session_state["pending_ui_data"] = ui_elements
     st.session_state.messages = trim_context(st.session_state.messages)
     _update_ctx_indicator()

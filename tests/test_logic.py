@@ -54,7 +54,8 @@ def test_system_prompt_prepended():
     messages = [{"role": "user", "content": "hello"}]
     _, _, mock_client = run_loop(messages, [_response("ok")])
     sent = mock_client.predict.call_args[1]["inputs"]["messages"]
-    assert sent[0] == {"role": "system", "content": SYSTEM_PROMPT}
+    assert sent[0]["role"] == "system"
+    assert sent[0]["content"].startswith(SYSTEM_PROMPT)
     assert sent[1:] == messages
 
 
