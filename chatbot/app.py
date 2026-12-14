@@ -12,7 +12,6 @@ app_diagnostics.install_diagnostics()
 
 import base64
 import json
-import zlib
 import pandas as pd
 import streamlit as st
 from logic import run_agentic_loop, stream_response, trim_context, _TRIM_THRESHOLD_CHARS
@@ -139,22 +138,18 @@ if prompt := st.chat_input("Say something..."):
             mermaid_code = elem["mermaid_code"]
             b64 = base64.urlsafe_b64encode(mermaid_code.encode()).decode()
             ink_url = f"https://mermaid.ink/svg/{b64}"
-            # mermaid.live uses pako (zlib deflate) + standard base64 — not urlsafe
-            live_state = json.dumps({"code": mermaid_code, "mermaid": {"theme": "neutral"}})
-            live_b64 = base64.b64encode(zlib.compress(live_state.encode())).decode()
-            live_url = f"https://mermaid.live/edit#pako:{live_b64}"
             st.markdown(
-                '<div style="max-height:70vh;overflow:auto;border:1px solid #e0e0e0;'
-                'border-radius:6px;padding:4px;">'
+                '<div style="width:100%;height:480px;">'
                 f'<a href="{ink_url}" target="_blank"'
-                ' title="Click to open full SVG in a new tab">'
-                f'<img src="{ink_url}" style="max-width:100%;height:auto;">'
+                ' title="Click to open full SVG in a new tab"'
+                ' style="display:block;height:100%;">'
+                f'<img src="{ink_url}"'
+                ' style="width:100%;height:100%;object-fit:contain;cursor:zoom-in;">'
                 "</a></div>",
                 unsafe_allow_html=True,
             )
-            with st.expander("Mermaid code — copy or open in editor"):
+            with st.expander("Mermaid code — copy and paste into mermaid.live to edit"):
                 st.code(mermaid_code, language=None)
-                st.markdown(f"[Open in mermaid.live ↗]({live_url})")
 
     with st.chat_message("assistant"):
         try:
