@@ -75,81 +75,86 @@ def _update_ctx_indicator():
     )
 
 
+_CHART_FNS = {
+    "bar": st.bar_chart,
+    "line": st.line_chart,
+    "area": st.area_chart,
+    "scatter": st.scatter_chart,
+}
+
+_TOOL_LABELS: dict = {
+    "list_warehouses": "Listing warehouses",
+    "show_catalogs": "Listing catalogs",
+    "show_schemas": "Listing schemas",
+    "show_tables": "Listing tables",
+    "describe_table": "Describing table",
+    "select_data": "Fetching rows",
+    "run_query": "Running SQL",
+    "search_tables": "Searching tables",
+    "display_table": "Preparing table",
+    "plot_chart": "Building chart",
+    "render_er_diagram": "Drawing ER diagram",
+    "run_task": "Delegating task",
+}
+
+
+def _tool_label(name: str, args: dict) -> str:
+    prefix = ""
+    if name.startswith("↳ "):
+        prefix, name = "↳ ", name[2:]
+    base = _TOOL_LABELS.get(name, name)
+    obj = args.get("table") or args.get("pattern") or args.get("schema") or args.get("catalog")
+    if not obj and name == "run_task":
+        task = args.get("task", "")
+        obj = (task[:60] + "…") if len(task) > 60 else task
+    return prefix + (f"{base}: {obj}" if obj else base)
+
+
+def _render_ui_element(elem: dict):
+    t = elem["type"]
+    if t == "table":
+        st.dataframe(elem["data"], use_container_width=True)
+    elif t == "chart":
+        if elem.get("title"):
+            st.caption(elem["title"])
+        df = pd.DataFrame(elem["data"])
+        for col in elem.get("y_columns", []):
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors="ignore")
+        fn = _CHART_FNS.get(elem["chart_type"], st.bar_chart)
+        fn(df, x=elem["x_column"], y=elem["y_columns"], use_container_width=True)
+    elif t == "diagram":
+        if elem.get("title"):
+            st.caption(elem["title"])
+        mermaid_code = elem["mermaid_code"]
+        b64 = base64.urlsafe_b64encode(mermaid_code.encode()).decode()
+        ink_url = f"https://mermaid.ink/svg/{b64}"
+        st.markdown(
+            '<div style="width:100%;height:480px;">'
+            f'<a href="{ink_url}" target="_blank"'
+            ' title="Click to open full SVG in a new tab"'
+            ' style="display:block;height:100%;">'
+            f'<img src="{ink_url}"'
+            ' style="width:100%;height:100%;object-fit:contain;cursor:zoom-in;">'
+            "</a></div>",
+            unsafe_allow_html=True,
+        )
+        with st.expander("Mermaid code — copy and paste into mermaid.live to edit"):
+            st.code(mermaid_code, language=None)
+
+
 _update_ctx_indicator()
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.write(msg["content"])
+        for elem in msg.get("_ui", []):
+            _render_ui_element(elem)
 
 if prompt := st.chat_input("Say something..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.write(prompt)
-
-    _CHART_FNS = {
-        "bar": st.bar_chart,
-        "line": st.line_chart,
-        "area": st.area_chart,
-        "scatter": st.scatter_chart,
-    }
-
-    _TOOL_LABELS: dict = {
-        "list_warehouses": "Listing warehouses",
-        "show_catalogs": "Listing catalogs",
-        "show_schemas": "Listing schemas",
-        "show_tables": "Listing tables",
-        "describe_table": "Describing table",
-        "select_data": "Fetching rows",
-        "run_query": "Running SQL",
-        "search_tables": "Searching tables",
-        "display_table": "Preparing table",
-        "plot_chart": "Building chart",
-        "render_er_diagram": "Drawing ER diagram",
-        "run_task": "Delegating task",
-    }
-
-    def _tool_label(name: str, args: dict) -> str:
-        prefix = ""
-        if name.startswith("↳ "):
-            prefix, name = "↳ ", name[2:]
-        base = _TOOL_LABELS.get(name, name)
-        obj = args.get("table") or args.get("pattern") or args.get("schema") or args.get("catalog")
-        if not obj and name == "run_task":
-            task = args.get("task", "")
-            obj = (task[:60] + "…") if len(task) > 60 else task
-        return prefix + (f"{base}: {obj}" if obj else base)
-
-    def _render_ui_element(elem: dict):
-        t = elem["type"]
-        if t == "table":
-            st.dataframe(elem["data"], use_container_width=True)
-        elif t == "chart":
-            if elem.get("title"):
-                st.caption(elem["title"])
-            df = pd.DataFrame(elem["data"])
-            for col in elem.get("y_columns", []):
-                if col in df.columns:
-                    df[col] = pd.to_numeric(df[col], errors="ignore")
-            fn = _CHART_FNS.get(elem["chart_type"], st.bar_chart)
-            fn(df, x=elem["x_column"], y=elem["y_columns"], use_container_width=True)
-        elif t == "diagram":
-            if elem.get("title"):
-                st.caption(elem["title"])
-            mermaid_code = elem["mermaid_code"]
-            b64 = base64.urlsafe_b64encode(mermaid_code.encode()).decode()
-            ink_url = f"https://mermaid.ink/svg/{b64}"
-            st.markdown(
-                '<div style="width:100%;height:480px;">'
-                f'<a href="{ink_url}" target="_blank"'
-                ' title="Click to open full SVG in a new tab"'
-                ' style="display:block;height:100%;">'
-                f'<img src="{ink_url}"'
-                ' style="width:100%;height:100%;object-fit:contain;cursor:zoom-in;">'
-                "</a></div>",
-                unsafe_allow_html=True,
-            )
-            with st.expander("Mermaid code — copy and paste into mermaid.live to edit"):
-                st.code(mermaid_code, language=None)
 
     with st.chat_message("assistant"):
         try:
@@ -171,6 +176,7 @@ if prompt := st.chat_input("Say something..."):
         except RuntimeError as e:
             st.error(str(e))
             response = str(e)
-    st.session_state.messages.append({"role": "assistant", "content": response})
+            ui_elements = []
+    st.session_state.messages.append({"role": "assistant", "content": response, "_ui": ui_elements})
     st.session_state.messages = trim_context(st.session_state.messages)
     _update_ctx_indicator()

@@ -12,14 +12,17 @@ SYSTEM_PROMPT = (
     "You are a Databricks assistant. Help users interact with Databricks objects: "
     "catalogs, schemas, tables, clusters, jobs, notebooks. Be concise and precise. "
     "Use full qualified names (catalog.schema.table) where relevant. "
-    "Before any SQL tool call, call list_warehouses once to pick a running warehouse; "
-    "reuse that warehouse_id for all subsequent SQL calls. "
+    "Warehouse discovery: call list_warehouses DIRECTLY (not via run_task) once per session "
+    "if no warehouse is known; then pass the found id to every run_task call. "
+    "Never call list_warehouses inside run_task when the warehouse_id is already known. "
     "Name resolution: if a catalog, schema, or table name the user provided does not exist, "
     "call the appropriate listing tool (show_catalogs, show_schemas, show_tables) to find the closest match. "
     "For read-only operations (describe, query, diagram, preview): silently substitute the closest match and proceed — "
     "do not ask for confirmation, just use it. "
     "For any write or destructive operation: stop and ask 'I couldn't find X — did you mean Y?' before doing anything. "
     "Format responses in Markdown. "
+    "Each reply addresses ONLY the current user request — never volunteer results, "
+    "tables, charts, or diagrams from previous turns unless explicitly asked again. "
     "Call display_table only for results that are the FINAL answer to the user's request "
     "(e.g. a table of warehouses, schemas, or query results the user asked to see). "
     "Never call display_table for intermediate results used to build something else "
@@ -206,7 +209,9 @@ def run_agentic_loop(
             f" Active SQL warehouse: {warehouse_id}."
             " Use it for all SQL calls; skip list_warehouses unless you get an error."
         )
-    full_messages = [{"role": "system", "content": system_content}] + list(messages)
+    full_messages = [{"role": "system", "content": system_content}] + [
+        {"role": m["role"], "content": m["content"]} for m in messages
+    ]
     ui_elements = []
 
     while True:
@@ -226,7 +231,7 @@ def run_agentic_loop(
                     sub_cb = (lambda n, a: on_tool_call("↳ " + n, a)) if on_tool_call else None
                     sub_content, sub_ui = run_agentic_loop(
                         messages=[{"role": "user", "content": args["task"]}],
-                        warehouse_id=args.get("warehouse_id", warehouse_id),
+                        warehouse_id=args.get("warehouse_id") or warehouse_id,
                         on_tool_call=sub_cb,
                         _is_subagent=True,
                     )
