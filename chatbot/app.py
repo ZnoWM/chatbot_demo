@@ -10,10 +10,10 @@ import app_diagnostics  # noqa: E402
 app_diagnostics.install_diagnostics()
 # --- end diagnostics bootstrap ---
 
+import base64
 import json
 import pandas as pd
 import streamlit as st
-import streamlit.components.v1 as components
 from logic import run_agentic_loop, stream_response
 
 st.set_page_config(layout="wide", page_title="Chatbot demo")
@@ -91,73 +91,20 @@ if prompt := st.chat_input("Say something..."):
             if elem.get("title"):
                 st.caption(elem["title"])
             mermaid_code = elem["mermaid_code"]
-            js_code = json.dumps(mermaid_code)
-            mermaid_safe = mermaid_code.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            html = (
-                "<style>"
-                "body{margin:0;background:#fff;font-family:sans-serif}"
-                "#tb{display:flex;gap:6px;padding:6px 10px;background:#f5f5f5;"
-                "border-bottom:1px solid #e0e0e0;align-items:center}"
-                "#tb button{padding:3px 10px;border:1px solid #bbb;border-radius:4px;"
-                "cursor:pointer;background:#fff;font-size:12px}"
-                "#tb button:hover{background:#e8e8e8}"
-                "#hint{font-size:11px;color:#999;margin-left:auto}"
-                "#wrap{width:100%;height:calc(100vh - 40px);overflow:hidden;cursor:grab}"
-                "#wrap:active{cursor:grabbing}"
-                "</style>"
-                "<div id='tb'>"
-                "<button onclick='pz&&pz.zoomIn()'>＋</button>"
-                "<button onclick='pz&&pz.zoomOut()'>－</button>"
-                "<button onclick=\"pz&&(pz.resetZoom(),pz.center())\">⟲ Fit</button>"
-                "<button onclick='saveSvg()'>⬇ SVG</button>"
-                "<button onclick='copyMermaid()' id='cm'>⎘ Mermaid</button>"
-                "<button onclick='copySvg2()' id='cs'>⎘ SVG</button>"
-                "<span id='hint'>scroll to zoom · drag to pan</span>"
-                "</div>"
-                f"<div id='wrap'><div class='mermaid'>{mermaid_safe}</div></div>"
-                "<script src='https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js'></script>"
-                "<script src='https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js'></script>"
-                "<script>"
-                f"var pz,CODE={js_code};"
-                "mermaid.initialize({startOnLoad:false,theme:'neutral',er:{layoutDirection:'LR'}});"
-                "mermaid.run({nodes:Array.from(document.querySelectorAll('.mermaid'))}).then(function(){"
-                "  setTimeout(function(){"
-                "    var s=document.querySelector('#wrap svg');"
-                "    if(!s)return;"
-                "    s.style.width='100%';s.style.height='100%';"
-                "    pz=svgPanZoom(s,{zoomEnabled:true,panEnabled:true,controlIconsEnabled:false,"
-                "      fit:true,center:true,minZoom:0.05,maxZoom:20});"
-                "    window.addEventListener('resize',function(){pz.resize();pz.fit();pz.center();});"
-                "  },100);"
-                "});"
-                "function saveSvg(){"
-                "  var s=document.querySelector('svg');if(!s)return;"
-                "  var d=new XMLSerializer().serializeToString(s);"
-                "  var b=new Blob([d],{type:'image/svg+xml'});"
-                "  var u=URL.createObjectURL(b);"
-                "  var a=document.createElement('a');a.href=u;a.download='er-diagram.svg';"
-                "  document.body.appendChild(a);a.click();document.body.removeChild(a);"
-                "  URL.revokeObjectURL(u);"
-                "}"
-                "function copyMermaid(){"
-                "  navigator.clipboard.writeText(CODE).then(function(){"
-                "    var b=document.getElementById('cm');"
-                "    b.textContent='✓ Copied';"
-                "    setTimeout(function(){b.textContent='⎘ Mermaid';},2000);"
-                "  });"
-                "}"
-                "function copySvg2(){"
-                "  var s=document.querySelector('svg');if(!s)return;"
-                "  var d=new XMLSerializer().serializeToString(s);"
-                "  navigator.clipboard.writeText(d).then(function(){"
-                "    var b=document.getElementById('cs');"
-                "    b.textContent='✓ Copied';"
-                "    setTimeout(function(){b.textContent='⎘ SVG';},2000);"
-                "  });"
-                "}"
-                "</script>"
+            b64 = base64.urlsafe_b64encode(mermaid_code.encode()).decode()
+            ink_url = f"https://mermaid.ink/svg/{b64}"
+            live_state = json.dumps({"code": mermaid_code, "mermaid": {"theme": "neutral"}})
+            live_b64 = base64.urlsafe_b64encode(live_state.encode()).decode()
+            live_url = f"https://mermaid.live/view#base64:{live_b64}"
+            st.markdown(
+                f'<a href="{live_url}" target="_blank"'
+                ' title="Click to open full interactive view in mermaid.live">'
+                f'<img src="{ink_url}" style="max-width:100%;height:auto;">'
+                "</a>",
+                unsafe_allow_html=True,
             )
-            components.html(html, height=650, scrolling=False)
+            with st.expander("Mermaid code — open in editor or copy"):
+                st.code(mermaid_code, language=None)
 
     with st.chat_message("assistant"):
         try:
