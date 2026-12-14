@@ -14,7 +14,7 @@ import base64
 import json
 import pandas as pd
 import streamlit as st
-from logic import run_agentic_loop, stream_response, trim_context
+from logic import run_agentic_loop, stream_response, trim_context, _TRIM_THRESHOLD_CHARS
 
 st.set_page_config(layout="wide", page_title="Chatbot demo")
 
@@ -60,6 +60,15 @@ Ask me anything about your Databricks environment:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
+
+_ctx_tokens = sum(len(json.dumps(m)) for m in st.session_state.messages) // 4
+_ctx_limit = _TRIM_THRESHOLD_CHARS // 4
+with st.sidebar:
+    st.caption("Context window")
+    st.progress(
+        min(_ctx_tokens / _ctx_limit, 1.0),
+        text=f"{_ctx_tokens:,} / {_ctx_limit:,} tokens",
+    )
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):

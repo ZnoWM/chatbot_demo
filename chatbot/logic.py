@@ -28,7 +28,8 @@ SYSTEM_PROMPT = (
     "(3) execute it with run_query, (4) call plot_chart with the results. "
     "When calling plot_chart, do NOT also call display_table with the same data — the chart is the display. "
     "Use select_data only for raw row previews, not for chart data. "
-    "Use search_tables to find tables by approximate name within a catalog. "
+    "When the user asks to find or list tables by name pattern (e.g. 'tables with X in the name'), "
+    "use search_tables — never iterate show_tables across schemas; search_tables covers the whole catalog at once. "
     "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
     "Include ALL tables that belong to the schema — never drop tables to save space. "
@@ -65,7 +66,7 @@ def _hoist_mermaid(content: str, ui_elements: list) -> str:
     return content
 
 
-_TRIM_THRESHOLD_CHARS = 200_000 * 4  # ≈ 200 k tokens × 4 chars/token
+_TRIM_THRESHOLD_CHARS = 400_000 * 4  # ≈ 400 k tokens × 4 chars/token
 _TRIM_KEEP_LAST = 20                  # always keep the most recent N messages
 
 

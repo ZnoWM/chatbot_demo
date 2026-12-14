@@ -394,9 +394,11 @@ TOOL_DEFINITIONS = [
         "function": {
             "name": "search_tables",
             "description": (
-                "Search for tables and schemas by name pattern within a catalog. "
-                "Use when the user mentions a table by approximate name, or is exploring "
-                "an unfamiliar catalog. Returns up to 20 matches."
+                "Search for tables matching a name pattern ACROSS ALL SCHEMAS in a catalog in one call. "
+                "Use this — not show_tables — whenever the user asks to find tables by name "
+                "(e.g. 'find tables with transaction in the name', 'list all order-related tables'). "
+                "show_tables only covers one schema; this covers the whole catalog. "
+                "Returns up to 20 matches."
             ),
             "parameters": {
                 "type": "object",
