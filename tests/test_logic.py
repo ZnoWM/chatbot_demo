@@ -207,12 +207,57 @@ def test_diagram_placeholder_sent_to_llm():
     assert "diagram" in tool_result["content"].lower()
 
 
+# --- chart deduplication of preceding table ---
+
+def test_chart_removes_preceding_table_with_same_columns():
+    rows = [{"country": "France", "count": "20"}]
+    chart_payload = {"data": rows, "chart_type": "bar", "x_column": "country", "y_columns": ["count"], "title": ""}
+    table_sentinel = f"__TABLE__:{json.dumps(rows)}"
+    chart_sentinel = f"__CHART__:{json.dumps(chart_payload)}"
+    table_call = {"id": "t1", "type": "function", "function": {"name": "display_table", "arguments": "{}"}}
+    chart_call = {"id": "c1", "type": "function", "function": {"name": "plot_chart", "arguments": "{}"}}
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [
+        _tool_call_response([table_call, chart_call]),
+        _response("Chart done."),
+    ]
+    results = iter([table_sentinel, chart_sentinel])
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", side_effect=lambda n, a: next(results)):
+            _, ui = run_agentic_loop([{"role": "user", "content": "plot"}])
+    assert len(ui) == 1
+    assert ui[0]["type"] == "chart"
+
+
+def test_chart_keeps_table_with_different_columns():
+    table_rows = [{"id": 1, "name": "Alice"}]
+    chart_rows = [{"country": "France", "count": "20"}]
+    chart_payload = {"data": chart_rows, "chart_type": "bar", "x_column": "country", "y_columns": ["count"], "title": ""}
+    table_sentinel = f"__TABLE__:{json.dumps(table_rows)}"
+    chart_sentinel = f"__CHART__:{json.dumps(chart_payload)}"
+    table_call = {"id": "t1", "type": "function", "function": {"name": "display_table", "arguments": "{}"}}
+    chart_call = {"id": "c1", "type": "function", "function": {"name": "plot_chart", "arguments": "{}"}}
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [
+        _tool_call_response([table_call, chart_call]),
+        _response("Done."),
+    ]
+    results = iter([table_sentinel, chart_sentinel])
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", side_effect=lambda n, a: next(results)):
+            _, ui = run_agentic_loop([{"role": "user", "content": "hi"}])
+    assert len(ui) == 2
+    assert ui[0]["type"] == "table"
+    assert ui[1]["type"] == "chart"
+
+
 # --- ui_elements: ordering preserved ---
 
 def test_ui_elements_ordered_by_call_sequence():
-    rows = [{"x": 1}]
-    chart_payload = {"data": rows, "chart_type": "bar", "x_column": "x", "y_columns": ["x"], "title": ""}
-    table_sentinel = f"__TABLE__:{json.dumps(rows)}"
+    table_rows = [{"id": 1, "name": "Alice"}]
+    chart_rows = [{"month": "Jan", "sales": 100}]
+    chart_payload = {"data": chart_rows, "chart_type": "bar", "x_column": "month", "y_columns": ["sales"], "title": ""}
+    table_sentinel = f"__TABLE__:{json.dumps(table_rows)}"
     chart_sentinel = f"__CHART__:{json.dumps(chart_payload)}"
     table_call = {"id": "t1", "type": "function", "function": {"name": "display_table", "arguments": "{}"}}
     chart_call = {"id": "c1", "type": "function", "function": {"name": "plot_chart", "arguments": "{}"}}

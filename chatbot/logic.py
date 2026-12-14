@@ -118,7 +118,14 @@ def run_agentic_loop(messages: list) -> tuple[str, list]:
                     ui_elements.append({"type": "table", "data": json.loads(result[len(TABLE_SENTINEL):])})
                     result = "The table has been sent to the UI for display."
                 elif result.startswith(CHART_SENTINEL):
-                    ui_elements.append({"type": "chart", **json.loads(result[len(CHART_SENTINEL):])})
+                    chart_elem = {"type": "chart", **json.loads(result[len(CHART_SENTINEL):])}
+                    # Drop a preceding display_table whose columns exactly match the chart data —
+                    # the LLM often calls both; the chart makes the table redundant.
+                    if (ui_elements and ui_elements[-1]["type"] == "table"
+                            and ui_elements[-1]["data"] and chart_elem.get("data")
+                            and set(ui_elements[-1]["data"][0].keys()) == set(chart_elem["data"][0].keys())):
+                        ui_elements.pop()
+                    ui_elements.append(chart_elem)
                     result = "The chart has been sent to the UI for display."
                 elif result.startswith(DIAGRAM_SENTINEL):
                     ui_elements.append({"type": "diagram", **json.loads(result[len(DIAGRAM_SENTINEL):])})

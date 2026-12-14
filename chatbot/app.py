@@ -85,6 +85,9 @@ if prompt := st.chat_input("Say something..."):
             if elem.get("title"):
                 st.caption(elem["title"])
             df = pd.DataFrame(elem["data"])
+            for col in elem.get("y_columns", []):
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col], errors="ignore")
             fn = _CHART_FNS.get(elem["chart_type"], st.bar_chart)
             fn(df, x=elem["x_column"], y=elem["y_columns"], use_container_width=True)
         elif t == "diagram":
