@@ -256,6 +256,26 @@ def test_warehouse_id_injected_into_system_prompt():
     assert "wh-cached" in sent[0]["content"]
 
 
+def test_warehouse_id_removes_list_warehouses_from_tools():
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_response("ok")]
+    with patch("logic.get_client", return_value=mock_client):
+        run_agentic_loop([{"role": "user", "content": "hi"}], warehouse_id="wh-1")
+    tools = mock_client.predict.call_args[1]["inputs"]["tools"]
+    names = [t["function"]["name"] for t in tools]
+    assert "list_warehouses" not in names
+
+
+def test_no_warehouse_id_keeps_list_warehouses():
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_response("ok")]
+    with patch("logic.get_client", return_value=mock_client):
+        run_agentic_loop([{"role": "user", "content": "hi"}])
+    tools = mock_client.predict.call_args[1]["inputs"]["tools"]
+    names = [t["function"]["name"] for t in tools]
+    assert "list_warehouses" in names
+
+
 def test_no_warehouse_id_no_injection():
     mock_client = MagicMock()
     mock_client.predict.side_effect = [_response("ok")]
@@ -287,7 +307,6 @@ def test_run_task_delegates_and_returns_summary():
 
 
 def test_subagent_uses_tool_definitions_not_main():
-    from logic import TOOL_DEFINITIONS, MAIN_TOOL_DEFINITIONS
     task_call = {
         "id": "rt1", "type": "function",
         "function": {"name": "run_task", "arguments": json.dumps({"task": "do something", "warehouse_id": "wh-1"})},
@@ -302,9 +321,12 @@ def test_subagent_uses_tool_definitions_not_main():
         with patch("logic.execute_tool", return_value="res"):
             run_agentic_loop([{"role": "user", "content": "hi"}])
     calls = mock_client.predict.call_args_list
-    assert calls[0][1]["inputs"]["tools"] == MAIN_TOOL_DEFINITIONS  # main
-    assert calls[1][1]["inputs"]["tools"] == TOOL_DEFINITIONS        # subagent
-    assert calls[2][1]["inputs"]["tools"] == MAIN_TOOL_DEFINITIONS  # main again
+    main_names = {t["function"]["name"] for t in calls[0][1]["inputs"]["tools"]}
+    sub_names  = {t["function"]["name"] for t in calls[1][1]["inputs"]["tools"]}
+    # Main (no warehouse yet): has run_task and list_warehouses
+    assert "run_task" in main_names and "list_warehouses" in main_names
+    # Subagent (warehouse known from args): no run_task, no list_warehouses
+    assert "run_task" not in sub_names and "list_warehouses" not in sub_names
 
 
 def test_run_task_ui_elements_bubble_up():

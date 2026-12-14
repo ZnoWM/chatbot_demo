@@ -203,12 +203,12 @@ def run_agentic_loop(
     {"type": "table"|"chart"|"diagram", ...} dicts to render after the text."""
     client = get_client()
     tools = TOOL_DEFINITIONS if _is_subagent else MAIN_TOOL_DEFINITIONS
+    if warehouse_id:
+        # Remove list_warehouses once a warehouse is known — prevents redundant calls
+        tools = [t for t in tools if t["function"]["name"] != "list_warehouses"]
     system_content = SYSTEM_PROMPT
     if warehouse_id:
-        system_content += (
-            f" Active SQL warehouse: {warehouse_id}."
-            " Use it for all SQL calls; skip list_warehouses unless you get an error."
-        )
+        system_content += f" Active SQL warehouse: {warehouse_id}. Use it for all SQL calls."
     full_messages = [{"role": "system", "content": system_content}] + [
         {"role": m["role"], "content": m["content"]} for m in messages
     ]
@@ -266,15 +266,14 @@ def run_agentic_loop(
                     "content": result,
                 })
         else:
-            # Deduplicate: drop diagram elements whose mermaid_code already appeared
-            seen_codes: set = set()
+            # At most one diagram per response — keep the first, drop the rest
+            diagram_seen = False
             deduped: list = []
             for elem in ui_elements:
                 if elem["type"] == "diagram":
-                    code = elem.get("mermaid_code", "")
-                    if code in seen_codes:
+                    if diagram_seen:
                         continue
-                    seen_codes.add(code)
+                    diagram_seen = True
                 deduped.append(elem)
             content = _hoist_mermaid(message.get("content") or "", deduped)
             return content, deduped
