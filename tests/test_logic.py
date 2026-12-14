@@ -208,6 +208,22 @@ def test_diagram_placeholder_sent_to_llm():
     assert "diagram" in tool_result["content"].lower()
 
 
+# --- diagram deduplication ---
+
+def test_duplicate_diagrams_are_deduplicated():
+    mermaid = "erDiagram\n  A ||--o{ B : has"
+    payload = {"mermaid_code": mermaid, "title": ""}
+    sentinel = f"__DIAGRAM__:{json.dumps(payload)}"
+    call1 = {"id": "d1", "type": "function", "function": {"name": "render_diagram", "arguments": "{}"}}
+    call2 = {"id": "d2", "type": "function", "function": {"name": "render_diagram", "arguments": "{}"}}
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_tool_call_response([call1, call2]), _response("Done.")]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value=sentinel):
+            _, ui = run_agentic_loop([{"role": "user", "content": "draw ER"}])
+    assert len([e for e in ui if e["type"] == "diagram"]) == 1
+
+
 # --- on_tool_call callback ---
 
 def test_on_tool_call_callback_invoked():

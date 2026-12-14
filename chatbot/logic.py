@@ -20,13 +20,16 @@ SYSTEM_PROMPT = (
     "do not ask for confirmation, just use it. "
     "For any write or destructive operation: stop and ask 'I couldn't find X — did you mean Y?' before doing anything. "
     "Format responses in Markdown. "
-    "For any list of objects or rows: call display_table with the raw JSON, "
-    "then write only one brief summary sentence — never enumerate items in text. "
+    "Call display_table only for results that are the FINAL answer to the user's request "
+    "(e.g. a table of warehouses, schemas, or query results the user asked to see). "
+    "Never call display_table for intermediate results used to build something else "
+    "(describe_table output when building a chart or ER diagram, run_query results before plot_chart, etc.). "
+    "After calling display_table write only one brief summary sentence — never enumerate items in text. "
     "Call plot_chart only when the user explicitly asks to plot or visualize data. "
-    "When building a chart: (1) call describe_table on relevant tables to learn column names and types, "
+    "When building a chart: (1) call describe_table on relevant tables to learn column names and types "
+    "(do NOT display_table this — it is internal), "
     "(2) write a SQL query with appropriate aggregation (GROUP BY, COUNT, SUM, AVG, etc.) for the requested visualization, "
-    "(3) execute it with run_query, (4) call plot_chart with the results. "
-    "When calling plot_chart, do NOT also call display_table with the same data — the chart is the display. "
+    "(3) execute it with run_query, (4) call plot_chart with the results — do NOT display_table the query result either. "
     "Use select_data only for raw row previews, not for chart data. "
     "When the user asks to find or list tables by name pattern (e.g. 'tables with X in the name'), "
     "use search_tables — never iterate show_tables across schemas; search_tables covers the whole catalog at once. "
@@ -38,12 +41,14 @@ SYSTEM_PROMPT = (
     "in this conversation — never ask the subagent to discover them from scratch. "
     "If a previous turn identified bakehouse.sales.sales_transactions, write that full name in the task. "
     "Never re-search for objects the conversation has already found. "
-    "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
+    "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram; "
+    "never call it if you have already delegated the diagram work to run_task — the subagent handles it. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
     "Include ALL tables that belong to the schema — never drop tables to save space. "
-    "By default include only PK column(s) and FK columns "
-    "(columns whose name ends in ID, _id, Id, or _ID — e.g. customerID, franchise_id) per entity; "
-    "omit all other columns unless the user explicitly asks for full detail. "
+    "By default include ONLY the primary key column and FK columns "
+    "(columns whose name ends in ID, _id, Id, or _ID — e.g. customerID, franchise_id) per entity. "
+    "NEVER include regular attributes (names, dates, amounts, etc.) by default — "
+    "this keeps entities compact. Add other columns only when the user explicitly asks. "
     "Infer FK relationships from those columns; use 'one_to_many' for nullable FKs. "
     "NEVER output or echo Mermaid code as text — always use render_er_diagram; "
     "after calling it write only one brief sentence. "
@@ -74,7 +79,7 @@ def _hoist_mermaid(content: str, ui_elements: list) -> str:
     return content
 
 
-_TRIM_THRESHOLD_CHARS = 400_000 * 4  # ≈ 400 k tokens × 4 chars/token
+_TRIM_THRESHOLD_CHARS = 100_000 * 4  # ≈ 100 k tokens × 4 chars/token
 _TRIM_KEEP_LAST = 20                  # always keep the most recent N messages
 
 
@@ -256,8 +261,18 @@ def run_agentic_loop(
                     "content": result,
                 })
         else:
-            content = _hoist_mermaid(message.get("content") or "", ui_elements)
-            return content, ui_elements
+            # Deduplicate: drop diagram elements whose mermaid_code already appeared
+            seen_codes: set = set()
+            deduped: list = []
+            for elem in ui_elements:
+                if elem["type"] == "diagram":
+                    code = elem.get("mermaid_code", "")
+                    if code in seen_codes:
+                        continue
+                    seen_codes.add(code)
+                deduped.append(elem)
+            content = _hoist_mermaid(message.get("content") or "", deduped)
+            return content, deduped
 
 
 def stream_response(content: str):

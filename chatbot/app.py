@@ -12,6 +12,7 @@ app_diagnostics.install_diagnostics()
 
 import base64
 import json
+import zlib
 import pandas as pd
 import streamlit as st
 from logic import run_agentic_loop, stream_response, trim_context, _TRIM_THRESHOLD_CHARS
@@ -138,14 +139,17 @@ if prompt := st.chat_input("Say something..."):
             mermaid_code = elem["mermaid_code"]
             b64 = base64.urlsafe_b64encode(mermaid_code.encode()).decode()
             ink_url = f"https://mermaid.ink/svg/{b64}"
+            # mermaid.live uses pako (zlib deflate) + standard base64 — not urlsafe
             live_state = json.dumps({"code": mermaid_code, "mermaid": {"theme": "neutral"}})
-            live_b64 = base64.urlsafe_b64encode(live_state.encode()).decode()
-            live_url = f"https://mermaid.live/view#base64:{live_b64}"
+            live_b64 = base64.b64encode(zlib.compress(live_state.encode())).decode()
+            live_url = f"https://mermaid.live/edit#pako:{live_b64}"
             st.markdown(
+                '<div style="max-height:70vh;overflow:auto;border:1px solid #e0e0e0;'
+                'border-radius:6px;padding:4px;">'
                 f'<a href="{live_url}" target="_blank"'
                 ' title="Click to open full interactive view in mermaid.live">'
                 f'<img src="{ink_url}" style="max-width:100%;height:auto;">'
-                "</a>",
+                "</a></div>",
                 unsafe_allow_html=True,
             )
             with st.expander("Mermaid code — open in editor or copy"):
