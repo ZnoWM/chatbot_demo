@@ -132,7 +132,7 @@ _CARDINALITY_MAP = {
 
 
 def _build_er_mermaid(entities: list, relationships: list) -> str:
-    lines = ["erDiagram"]
+    lines = ["%%{init: {'er': {'layoutDirection': 'LR'}}}%%", "erDiagram"]
     for entity in entities:
         name = entity.get("name", "").strip()
         if not name:
@@ -307,10 +307,13 @@ TOOL_DEFINITIONS = [
             "description": (
                 "Render an ER diagram from a structured schema definition. "
                 "Use ONLY when the user explicitly asks for a diagram or ER diagram. "
-                "Call describe_table on each relevant table first to discover column names and types. "
+                "Call describe_table on EVERY table to be included before calling this tool. "
+                "Include ALL tables that belong to the schema — never drop tables to save space. "
+                "By default include only the primary key column(s) and foreign key columns "
+                "(columns whose name ends in _id or Id) per entity; omit other columns unless "
+                "the user explicitly asks for full column details. "
                 "Infer foreign keys from columns named <other_table>_id or <other_table>Id; "
-                "use 'one_to_many' cardinality for a nullable FK column, "
-                "'one_to_many_required' for a non-nullable FK. "
+                "use 'one_to_many' cardinality for a nullable FK, 'one_to_many_required' for non-nullable. "
                 "After calling, write only a brief sentence in your text response."
             ),
             "parameters": {

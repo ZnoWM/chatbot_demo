@@ -22,8 +22,11 @@ SYSTEM_PROMPT = (
     "(3) execute it with run_query, (4) call plot_chart with the results. "
     "Use select_data only for raw row previews, not for chart data. "
     "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
-    "For ER diagrams: call describe_table on each relevant table first, "
-    "then pass the structured entities and relationships JSON to render_er_diagram — never write Mermaid syntax manually. "
+    "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
+    "Include ALL tables that belong to the schema — never drop tables to save space. "
+    "By default include only PK column(s) and FK columns (ending in _id or Id) per entity; "
+    "include other columns only when the user explicitly asks for full detail. "
+    "Infer FK relationships from _id-suffixed columns; use 'one_to_many' for nullable FKs. "
     "Wrap SQL in ```sql code blocks."
 )
 

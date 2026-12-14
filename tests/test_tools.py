@@ -161,7 +161,14 @@ RELATIONSHIPS = [{"from": "CUSTOMER", "to": "ORDER", "cardinality": "one_to_many
 
 def test_build_er_mermaid_starts_with_erdiagram():
     result = _build_er_mermaid(ENTITIES, RELATIONSHIPS)
-    assert result.startswith("erDiagram")
+    assert "erDiagram" in result
+    assert "layoutDirection" in result
+
+
+def test_build_er_mermaid_lr_layout_directive():
+    result = _build_er_mermaid(ENTITIES, RELATIONSHIPS)
+    assert result.startswith("%%{init:")
+    assert "'LR'" in result
 
 
 def test_build_er_mermaid_contains_entity_names():
@@ -204,7 +211,9 @@ def test_build_er_mermaid_unknown_cardinality_defaults():
 def test_build_er_mermaid_entity_without_attributes():
     result = _build_er_mermaid([{"name": "THING"}], [])
     assert "THING" in result
-    assert "{" not in result
+    # init directive uses braces; entity itself should have no attribute block
+    lines = [l for l in result.splitlines() if "THING" in l]
+    assert all("{" not in l for l in lines)
 
 
 def test_render_er_diagram_returns_sentinel():
@@ -212,7 +221,8 @@ def test_render_er_diagram_returns_sentinel():
     assert result.startswith(DIAGRAM_SENTINEL)
     payload = json.loads(result[len(DIAGRAM_SENTINEL):])
     assert payload["title"] == "My ER"
-    assert payload["mermaid_code"].startswith("erDiagram")
+    assert "erDiagram" in payload["mermaid_code"]
+    assert payload["mermaid_code"].startswith("%%{init:")
 
 
 def test_render_er_diagram_no_title():
