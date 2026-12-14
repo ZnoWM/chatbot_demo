@@ -191,6 +191,7 @@ def run_agentic_loop(
     messages: list,
     on_tool_call=None,
     warehouse_id: str | None = None,
+    _tool_cache: dict | None = None,
     _is_subagent: bool = False,
 ) -> tuple[str, list]:
     """Return (content, ui_elements) where ui_elements is an ordered list of
@@ -199,14 +200,7 @@ def run_agentic_loop(
     tools = TOOL_DEFINITIONS if _is_subagent else MAIN_TOOL_DEFINITIONS
     system_content = SYSTEM_PROMPT
     if warehouse_id:
-        # Remove list_warehouses — LLM cannot call a tool it isn't offered
-        tools = [t for t in tools if t["function"]["name"] != "list_warehouses"]
         system_content += f" Active SQL warehouse: {warehouse_id}. Use it for all SQL calls."
-    else:
-        system_content += (
-            " Call list_warehouses DIRECTLY (not via run_task) if no warehouse is known;"
-            " then pass the found id to every run_task call."
-        )
     full_messages = [{"role": "system", "content": system_content}] + [
         {"role": m["role"], "content": m["content"]} for m in messages
     ]
@@ -231,10 +225,23 @@ def run_agentic_loop(
                         messages=[{"role": "user", "content": args["task"]}],
                         warehouse_id=args.get("warehouse_id") or warehouse_id,
                         on_tool_call=sub_cb,
+                        _tool_cache=_tool_cache,
                         _is_subagent=True,
                     )
                     ui_elements.extend(sub_ui)
                     result = sub_content or "Task completed."
+                elif name == "list_warehouses":
+                    if on_tool_call:
+                        on_tool_call(name, args)
+                    if _tool_cache is not None and "list_warehouses" in _tool_cache:
+                        result = _tool_cache["list_warehouses"]
+                    else:
+                        try:
+                            result = execute_tool(name, args)
+                        except Exception as e:
+                            result = f"Error: {e}"
+                        if _tool_cache is not None and not str(result).startswith("Error"):
+                            _tool_cache["list_warehouses"] = result
                 else:
                     if on_tool_call:
                         on_tool_call(name, args)

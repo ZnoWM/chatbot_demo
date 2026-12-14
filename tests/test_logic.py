@@ -257,24 +257,37 @@ def test_warehouse_id_injected_into_system_prompt():
     assert "wh-cached" in sent[0]["content"]
 
 
-def test_warehouse_id_removes_list_warehouses_from_tools():
-    mock_client = MagicMock()
-    mock_client.predict.side_effect = [_response("ok")]
-    with patch("logic.get_client", return_value=mock_client):
-        run_agentic_loop([{"role": "user", "content": "hi"}], warehouse_id="wh-1")
-    tools = mock_client.predict.call_args[1]["inputs"]["tools"]
-    names = [t["function"]["name"] for t in tools]
-    assert "list_warehouses" not in names
+def test_list_warehouses_always_in_tools():
+    for wh in (None, "wh-1"):
+        mock_client = MagicMock()
+        mock_client.predict.side_effect = [_response("ok")]
+        with patch("logic.get_client", return_value=mock_client):
+            run_agentic_loop([{"role": "user", "content": "hi"}], warehouse_id=wh)
+        tools = mock_client.predict.call_args[1]["inputs"]["tools"]
+        names = [t["function"]["name"] for t in tools]
+        assert "list_warehouses" in names, f"list_warehouses missing when warehouse_id={wh!r}"
 
 
-def test_no_warehouse_id_keeps_list_warehouses():
+def test_list_warehouses_result_is_cached():
+    tool_call = {
+        "id": "lw1", "type": "function",
+        "function": {"name": "list_warehouses", "arguments": "{}"},
+    }
     mock_client = MagicMock()
-    mock_client.predict.side_effect = [_response("ok")]
+    mock_client.predict.side_effect = [
+        _tool_call_response([tool_call]),
+        _tool_call_response([tool_call]),
+        _response("done"),
+    ]
+    cache = {}
     with patch("logic.get_client", return_value=mock_client):
-        run_agentic_loop([{"role": "user", "content": "hi"}])
-    tools = mock_client.predict.call_args[1]["inputs"]["tools"]
-    names = [t["function"]["name"] for t in tools]
-    assert "list_warehouses" in names
+        with patch("logic.execute_tool", return_value='[{"id":"wh-1"}]') as mock_tool:
+            run_agentic_loop(
+                [{"role": "user", "content": "hi"}],
+                _tool_cache=cache,
+            )
+    assert mock_tool.call_count == 1
+    assert "list_warehouses" in cache
 
 
 def test_no_warehouse_id_no_injection():
@@ -324,10 +337,11 @@ def test_subagent_uses_tool_definitions_not_main():
     calls = mock_client.predict.call_args_list
     main_names = {t["function"]["name"] for t in calls[0][1]["inputs"]["tools"]}
     sub_names  = {t["function"]["name"] for t in calls[1][1]["inputs"]["tools"]}
-    # Main (no warehouse yet): has run_task and list_warehouses
+    # Main: has run_task and list_warehouses
     assert "run_task" in main_names and "list_warehouses" in main_names
-    # Subagent (warehouse known from args): no run_task, no list_warehouses
-    assert "run_task" not in sub_names and "list_warehouses" not in sub_names
+    # Subagent: no run_task, but list_warehouses is always available
+    assert "run_task" not in sub_names
+    assert "list_warehouses" in sub_names
 
 
 def test_run_task_ui_elements_bubble_up():

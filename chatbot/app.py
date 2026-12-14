@@ -60,6 +60,8 @@ Ask me anything about your Databricks environment:
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "tool_cache" not in st.session_state:
+    st.session_state.tool_cache = {}
 
 # Incorporate ui_elements queued by the previous turn into the message history.
 # This prevents double-rendering: elements are shown live during the turn, then
@@ -71,6 +73,9 @@ if "pending_ui_idx" in st.session_state:
     del st.session_state["pending_ui_data"]
     if 0 <= _idx < len(st.session_state.messages):
         st.session_state.messages[_idx]["_ui"] = _pending
+
+# Reset per-rerun diagram dedup — session_state is re-read on every execution pass
+st.session_state["_shown_diagrams"] = set()
 
 _ctx_limit = _TRIM_THRESHOLD_CHARS // 4
 with st.sidebar:
@@ -121,12 +126,7 @@ def _tool_label(name: str, args: dict) -> str:
     return prefix + (f"{base}: {obj}" if obj else base)
 
 
-# Fresh on every Streamlit rerun — guards against rendering the same diagram twice
-# in a single execution pass, regardless of which code path called _render_ui_element.
-_diagrams_shown_this_pass: list[str] = []
-
-
-def _render_ui_element(elem: dict, _diag_seen: list = _diagrams_shown_this_pass):
+def _render_ui_element(elem: dict):
     t = elem["type"]
     if t == "table":
         st.dataframe(elem["data"], use_container_width=True)
@@ -141,9 +141,11 @@ def _render_ui_element(elem: dict, _diag_seen: list = _diagrams_shown_this_pass)
         fn(df, x=elem["x_column"], y=elem["y_columns"], use_container_width=True)
     elif t == "diagram":
         mermaid_code = elem["mermaid_code"]
-        if mermaid_code in _diag_seen:
+        _shown = st.session_state.get("_shown_diagrams", set())
+        if mermaid_code in _shown:
             return
-        _diag_seen.append(mermaid_code)
+        _shown.add(mermaid_code)
+        st.session_state["_shown_diagrams"] = _shown
         if elem.get("title"):
             st.caption(elem["title"])
         b64 = base64.urlsafe_b64encode(mermaid_code.encode()).decode()
@@ -187,6 +189,7 @@ if prompt := st.chat_input("Say something..."):
                     st.session_state.messages,
                     on_tool_call=_on_tool,
                     warehouse_id=st.session_state.get("warehouse_id"),
+                    _tool_cache=st.session_state.tool_cache,
                 )
                 status.update(label="Done", state="complete", expanded=False)
             response = st.write_stream(stream_response(content))
