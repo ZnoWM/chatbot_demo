@@ -26,36 +26,29 @@ with col_help:
         st.markdown("""
 **Databricks Assistant** — powered by Meta Llama 3.3 70B
 
-Ask me anything about your Databricks environment:
+Ask me anything about your Unity Catalog data:
 
 **🗂 Catalog & Metadata**
-- Describe catalogs, schemas, and tables
-- Explain column types, constraints, and lineage
-- Find objects by name or pattern
+- List catalogs, schemas, and tables
+- Describe column names, types, and comments
+- Find tables by name pattern across a whole catalog
 
-**⚙️ Clusters & Compute**
-- List available SQL warehouses (ID, name, state, size, type)
-- Describe cluster configurations and states
-- Compare cluster policies and node types
-- Advise on cluster sizing
+**⚙️ SQL Warehouses**
+- List available warehouses with ID, name, state, size, and type
+- The warehouse is auto-detected on first use and reused for the session
 
-**📋 Jobs & Workflows**
-- Explain job definitions and schedules
-- Describe task dependencies and run history
-- Help diagnose job failures
-
-**📓 Notebooks**
-- Explain notebook code and logic
-- Suggest improvements or rewrites
+**🔎 Data Preview & Queries**
+- Preview raw rows from any table (up to 100 rows)
+- Run custom SELECT / CTE queries with aggregations
 
 **📊 Visualizations** *(ask explicitly)*
-- Plot data as bar, line, area, or scatter chart — describes schema, writes aggregation SQL, then plots
-- Draw ER diagrams from table schemas (infers FK relationships)
+- Render query results as an interactive bar, line, area, or scatter chart
+- Draw an ER diagram from a schema — infers FK relationships from column names
 
-**🔍 General**
-- Write and explain SQL queries for Unity Catalog
-- Reference objects using full qualified names (`catalog.schema.table`)
-- Explain Databricks concepts and best practices
+**💡 Tips**
+- Use full qualified names: `catalog.schema.table`
+- If a name isn't found, the assistant resolves the closest match automatically
+- Multi-step tasks (charts, ER diagrams, schema exploration) are delegated to a subagent — only the summary reaches the main context
         """)
 
 if "messages" not in st.session_state:
