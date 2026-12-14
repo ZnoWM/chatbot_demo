@@ -140,6 +140,17 @@ def plot_chart(data_json: str, chart_type: str, x_column: str, y_columns: list, 
     return f"{CHART_SENTINEL}{json.dumps(payload)}"
 
 
+_KEY_ATTR_RE = re.compile(r'id$', re.IGNORECASE)
+
+
+def _filter_key_attrs(attrs: list) -> list:
+    """Keep only key columns (ending in id/ID). Falls back to the first attr if none match."""
+    if not attrs:
+        return attrs
+    key = [a for a in attrs if _KEY_ATTR_RE.search(a.get("name", ""))]
+    return key if key else attrs[:1]
+
+
 _CARDINALITY_MAP = {
     "one_to_many": "||--o{",
     "one_to_many_required": "||--|{",
@@ -175,11 +186,16 @@ def _build_er_mermaid(entities: list, relationships: list) -> str:
     return "\n".join(lines)
 
 
-def render_er_diagram(entities: list, relationships: list, title: str = "") -> str:
+def render_er_diagram(entities: list, relationships: list, title: str = "", detailed: bool = False) -> str:
     if not entities or not isinstance(entities, list):
         return "Error: entities must be a non-empty array."
     if not isinstance(relationships, list):
         return "Error: relationships must be an array."
+    if not detailed:
+        entities = [
+            {**e, "attributes": _filter_key_attrs(e.get("attributes", []))}
+            for e in entities
+        ]
     mermaid_code = _build_er_mermaid(entities, relationships)
     payload = {"mermaid_code": mermaid_code, "title": title}
     return f"{DIAGRAM_SENTINEL}{json.dumps(payload)}"
@@ -206,7 +222,7 @@ def execute_tool(name: str, args: dict) -> str:
     if name == "run_query":
         return run_query(args["sql"], args["warehouse_id"])
     if name == "render_er_diagram":
-        return render_er_diagram(args["entities"], args["relationships"], args.get("title", ""))
+        return render_er_diagram(args["entities"], args["relationships"], args.get("title", ""), args.get("detailed", False))
     if name == "plot_chart":
         return plot_chart(
             args["data_json"],
@@ -384,6 +400,10 @@ TOOL_DEFINITIONS = [
                     "title": {
                         "type": "string",
                         "description": "Optional diagram title.",
+                    },
+                    "detailed": {
+                        "type": "boolean",
+                        "description": "If true, show all columns. Default false shows only key columns (ending in id/ID) to keep entities compact.",
                     },
                 },
                 "required": ["entities", "relationships"],

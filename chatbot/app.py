@@ -146,14 +146,15 @@ if prompt := st.chat_input("Say something..."):
             st.markdown(
                 '<div style="max-height:70vh;overflow:auto;border:1px solid #e0e0e0;'
                 'border-radius:6px;padding:4px;">'
-                f'<a href="{live_url}" target="_blank"'
-                ' title="Click to open full interactive view in mermaid.live">'
+                f'<a href="{ink_url}" target="_blank"'
+                ' title="Click to open full SVG in a new tab">'
                 f'<img src="{ink_url}" style="max-width:100%;height:auto;">'
                 "</a></div>",
                 unsafe_allow_html=True,
             )
-            with st.expander("Mermaid code — open in editor or copy"):
+            with st.expander("Mermaid code — copy or open in editor"):
                 st.code(mermaid_code, language=None)
+                st.markdown(f"[Open in mermaid.live ↗]({live_url})")
 
     with st.chat_message("assistant"):
         try:

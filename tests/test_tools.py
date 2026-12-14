@@ -9,7 +9,7 @@ import pytest
 from tools import (validate_identifier, validate_limit, execute_tool, list_warehouses,
                    display_table, plot_chart, render_er_diagram, run_query, search_tables,
                    TABLE_SENTINEL, CHART_SENTINEL, DIAGRAM_SENTINEL,
-                   _build_er_mermaid, _CARDINALITY_MAP)
+                   _build_er_mermaid, _CARDINALITY_MAP, _filter_key_attrs)
 
 WH = "warehouse-abc"
 
@@ -150,6 +150,33 @@ def test_execute_tool_run_query():
     m.assert_called_once_with("SELECT 1", "wh-1")
 
 
+# --- _filter_key_attrs ---
+
+def test_filter_key_attrs_keeps_id_columns():
+    attrs = [
+        {"type": "bigint", "name": "customerID"},
+        {"type": "string", "name": "name"},
+        {"type": "bigint", "name": "franchise_id"},
+        {"type": "string", "name": "email"},
+    ]
+    result = _filter_key_attrs(attrs)
+    names = [a["name"] for a in result]
+    assert "customerID" in names
+    assert "franchise_id" in names
+    assert "name" not in names
+    assert "email" not in names
+
+
+def test_filter_key_attrs_fallback_to_first_when_no_id_cols():
+    attrs = [{"type": "string", "name": "city"}, {"type": "string", "name": "country"}]
+    result = _filter_key_attrs(attrs)
+    assert result == [attrs[0]]
+
+
+def test_filter_key_attrs_empty_list():
+    assert _filter_key_attrs([]) == []
+
+
 # --- render_er_diagram ---
 
 ENTITIES = [
@@ -216,6 +243,30 @@ def test_build_er_mermaid_entity_without_attributes():
     assert all("{" not in l for l in lines)
 
 
+def test_render_er_diagram_simplified_strips_non_key_attrs():
+    entities = [{"name": "CUSTOMER", "attributes": [
+        {"type": "bigint", "name": "customerID"},
+        {"type": "string", "name": "name"},
+        {"type": "string", "name": "email"},
+    ]}]
+    result = render_er_diagram(entities, [])
+    code = json.loads(result[len(DIAGRAM_SENTINEL):])["mermaid_code"]
+    assert "customerID" in code
+    assert "email" not in code
+    assert "name" not in code.split("customerID", 1)[-1]
+
+
+def test_render_er_diagram_detailed_keeps_all_attrs():
+    entities = [{"name": "CUSTOMER", "attributes": [
+        {"type": "bigint", "name": "customerID"},
+        {"type": "string", "name": "name"},
+    ]}]
+    result = render_er_diagram(entities, [], detailed=True)
+    code = json.loads(result[len(DIAGRAM_SENTINEL):])["mermaid_code"]
+    assert "customerID" in code
+    assert "name" in code
+
+
 def test_render_er_diagram_returns_sentinel():
     result = render_er_diagram(ENTITIES, RELATIONSHIPS, "My ER")
     assert result.startswith(DIAGRAM_SENTINEL)
@@ -249,13 +300,13 @@ def test_render_er_diagram_non_list_relationships():
 def test_execute_tool_render_er_diagram():
     with patch("tools.render_er_diagram", return_value="diag") as m:
         execute_tool("render_er_diagram", {"entities": ENTITIES, "relationships": RELATIONSHIPS, "title": "T"})
-    m.assert_called_once_with(ENTITIES, RELATIONSHIPS, "T")
+    m.assert_called_once_with(ENTITIES, RELATIONSHIPS, "T", False)
 
 
 def test_execute_tool_render_er_diagram_no_title():
     with patch("tools.render_er_diagram", return_value="diag") as m:
         execute_tool("render_er_diagram", {"entities": ENTITIES, "relationships": RELATIONSHIPS})
-    m.assert_called_once_with(ENTITIES, RELATIONSHIPS, "")
+    m.assert_called_once_with(ENTITIES, RELATIONSHIPS, "", False)
 
 
 # --- search_tables ---
