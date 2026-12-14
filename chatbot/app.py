@@ -98,12 +98,19 @@ if prompt := st.chat_input("Say something..."):
         "display_table": "Preparing table",
         "plot_chart": "Building chart",
         "render_er_diagram": "Drawing ER diagram",
+        "run_task": "Delegating task",
     }
 
     def _tool_label(name: str, args: dict) -> str:
+        prefix = ""
+        if name.startswith("↳ "):
+            prefix, name = "↳ ", name[2:]
         base = _TOOL_LABELS.get(name, name)
         obj = args.get("table") or args.get("pattern") or args.get("schema") or args.get("catalog")
-        return f"{base}: {obj}" if obj else base
+        if not obj and name == "run_task":
+            task = args.get("task", "")
+            obj = (task[:60] + "…") if len(task) > 60 else task
+        return prefix + (f"{base}: {obj}" if obj else base)
 
     def _render_ui_element(elem: dict):
         t = elem["type"]

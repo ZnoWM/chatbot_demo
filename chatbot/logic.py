@@ -30,6 +30,11 @@ SYSTEM_PROMPT = (
     "Use select_data only for raw row previews, not for chart data. "
     "When the user asks to find or list tables by name pattern (e.g. 'tables with X in the name'), "
     "use search_tables — never iterate show_tables across schemas; search_tables covers the whole catalog at once. "
+    "Delegate multi-step work to run_task so only the summary reaches this context: "
+    "use run_task for chart building, ER diagrams, schema exploration spanning multiple tables, "
+    "and any task that needs 3 or more tool calls. "
+    "Simple single lookups (show_catalogs, show_schemas, show_tables, list_warehouses) can be called directly. "
+    "Write run_task instructions as self-contained: include catalog, schema, table names, and the exact user request. "
     "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
     "Include ALL tables that belong to the schema — never drop tables to save space. "
@@ -116,15 +121,50 @@ def get_client():
 
 _MAX_RETRIES = 1
 
+_RUN_TASK_DEFINITION = {
+    "type": "function",
+    "function": {
+        "name": "run_task",
+        "description": (
+            "Delegate a multi-step data task to a subagent. "
+            "The subagent runs all needed tool calls internally; only its final text summary "
+            "reaches this context, keeping it clean. "
+            "Any tables, charts, or diagrams it produces surface automatically in the UI. "
+            "Use for: chart building, ER diagrams, schema exploration spanning multiple tables, "
+            "and any task requiring 3 or more tool calls. "
+            "Write the task as a self-contained instruction with all relevant names and context."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": (
+                        "Full description of what to do. Include catalog, schema, table names, "
+                        "and the user's exact request so the subagent needs no extra context."
+                    ),
+                },
+                "warehouse_id": {
+                    "type": "string",
+                    "description": "SQL warehouse ID to use. Pass the active warehouse_id.",
+                },
+            },
+            "required": ["task", "warehouse_id"],
+        },
+    },
+}
 
-def _predict(client, full_messages: list) -> dict:
+MAIN_TOOL_DEFINITIONS = TOOL_DEFINITIONS + [_RUN_TASK_DEFINITION]
+
+
+def _predict(client, full_messages: list, tools: list) -> dict:
     for attempt in range(_MAX_RETRIES + 1):
         try:
             return client.predict(
                 endpoint=MODEL,
                 inputs={
                     "messages": full_messages,
-                    "tools": TOOL_DEFINITIONS,
+                    "tools": tools,
                     "tool_choice": "auto",
                 },
             )
@@ -142,10 +182,12 @@ def run_agentic_loop(
     messages: list,
     on_tool_call=None,
     warehouse_id: str | None = None,
+    _is_subagent: bool = False,
 ) -> tuple[str, list]:
     """Return (content, ui_elements) where ui_elements is an ordered list of
     {"type": "table"|"chart"|"diagram", ...} dicts to render after the text."""
     client = get_client()
+    tools = TOOL_DEFINITIONS if _is_subagent else MAIN_TOOL_DEFINITIONS
     system_content = SYSTEM_PROMPT
     if warehouse_id:
         system_content += (
@@ -156,7 +198,7 @@ def run_agentic_loop(
     ui_elements = []
 
     while True:
-        response = _predict(client, full_messages)
+        response = _predict(client, full_messages, tools)
         choice = response["choices"][0]
         message = choice["message"]
         finish_reason = choice.get("finish_reason")
@@ -166,12 +208,25 @@ def run_agentic_loop(
             for tool_call in message.get("tool_calls", []):
                 name = tool_call["function"]["name"]
                 args = json.loads(tool_call["function"]["arguments"])
-                if on_tool_call:
-                    on_tool_call(name, args)
-                try:
-                    result = execute_tool(name, args)
-                except Exception as e:
-                    result = f"Error: {e}"
+                if name == "run_task":
+                    if on_tool_call:
+                        on_tool_call("run_task", args)
+                    sub_cb = (lambda n, a: on_tool_call("↳ " + n, a)) if on_tool_call else None
+                    sub_content, sub_ui = run_agentic_loop(
+                        messages=[{"role": "user", "content": args["task"]}],
+                        warehouse_id=args.get("warehouse_id", warehouse_id),
+                        on_tool_call=sub_cb,
+                        _is_subagent=True,
+                    )
+                    ui_elements.extend(sub_ui)
+                    result = sub_content or "Task completed."
+                else:
+                    if on_tool_call:
+                        on_tool_call(name, args)
+                    try:
+                        result = execute_tool(name, args)
+                    except Exception as e:
+                        result = f"Error: {e}"
                 if result.startswith(TABLE_SENTINEL):
                     ui_elements.append({"type": "table", "data": json.loads(result[len(TABLE_SENTINEL):])})
                     result = "The table has been sent to the UI for display."

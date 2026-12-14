@@ -59,10 +59,10 @@ def test_system_prompt_prepended():
 
 
 def test_tools_passed_to_predict():
-    from logic import TOOL_DEFINITIONS
+    from logic import MAIN_TOOL_DEFINITIONS
     _, _, mock_client = run_loop([{"role": "user", "content": "hi"}], [_response("ok")])
     inputs = mock_client.predict.call_args[1]["inputs"]
-    assert inputs["tools"] == TOOL_DEFINITIONS
+    assert inputs["tools"] == MAIN_TOOL_DEFINITIONS
     assert inputs["tool_choice"] == "auto"
 
 
@@ -247,6 +247,72 @@ def test_no_warehouse_id_no_injection():
         run_agentic_loop([{"role": "user", "content": "hi"}])
     sent = mock_client.predict.call_args[1]["inputs"]["messages"]
     assert "Active SQL warehouse" not in sent[0]["content"]
+
+
+# --- run_task subagent delegation ---
+
+def test_run_task_delegates_and_returns_summary():
+    task_call = {
+        "id": "rt1", "type": "function",
+        "function": {"name": "run_task", "arguments": json.dumps({"task": "describe tables", "warehouse_id": "wh-1"})},
+    }
+    mock_client = MagicMock()
+    # call order: main→run_task, subagent→final, main→final
+    mock_client.predict.side_effect = [
+        _tool_call_response([task_call]),
+        _response("Tables described."),
+        _response("Here are the tables."),
+    ]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value="result"):
+            content, ui = run_agentic_loop([{"role": "user", "content": "describe tables"}])
+    assert content == "Here are the tables."
+    assert mock_client.predict.call_count == 3
+
+
+def test_subagent_uses_tool_definitions_not_main():
+    from logic import TOOL_DEFINITIONS, MAIN_TOOL_DEFINITIONS
+    task_call = {
+        "id": "rt1", "type": "function",
+        "function": {"name": "run_task", "arguments": json.dumps({"task": "do something", "warehouse_id": "wh-1"})},
+    }
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [
+        _tool_call_response([task_call]),
+        _response("done"),
+        _response("ok"),
+    ]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value="res"):
+            run_agentic_loop([{"role": "user", "content": "hi"}])
+    calls = mock_client.predict.call_args_list
+    assert calls[0][1]["inputs"]["tools"] == MAIN_TOOL_DEFINITIONS  # main
+    assert calls[1][1]["inputs"]["tools"] == TOOL_DEFINITIONS        # subagent
+    assert calls[2][1]["inputs"]["tools"] == MAIN_TOOL_DEFINITIONS  # main again
+
+
+def test_run_task_ui_elements_bubble_up():
+    rows = [{"x": 1}]
+    table_sentinel = f"__TABLE__:{json.dumps(rows)}"
+    table_call = {"id": "tc1", "type": "function", "function": {"name": "display_table", "arguments": "{}"}}
+    task_call = {
+        "id": "rt1", "type": "function",
+        "function": {"name": "run_task", "arguments": json.dumps({"task": "show table", "warehouse_id": "wh-1"})},
+    }
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [
+        _tool_call_response([task_call]),    # main: run_task
+        _tool_call_response([table_call]),   # subagent: display_table
+        _response("Table shown."),           # subagent: final
+        _response("Here is the table."),     # main: final
+    ]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value=table_sentinel):
+            content, ui = run_agentic_loop([{"role": "user", "content": "show table"}])
+    assert content == "Here is the table."
+    assert len(ui) == 1
+    assert ui[0]["type"] == "table"
+    assert ui[0]["data"] == rows
 
 
 # --- trim_context ---
