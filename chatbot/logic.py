@@ -24,9 +24,12 @@ SYSTEM_PROMPT = (
     "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
     "Include ALL tables that belong to the schema — never drop tables to save space. "
-    "By default include only PK column(s) and FK columns (ending in _id or Id) per entity; "
-    "include other columns only when the user explicitly asks for full detail. "
-    "Infer FK relationships from _id-suffixed columns; use 'one_to_many' for nullable FKs. "
+    "By default include only PK column(s) and FK columns "
+    "(columns whose name ends in ID, _id, Id, or _ID — e.g. customerID, franchise_id) per entity; "
+    "omit all other columns unless the user explicitly asks for full detail. "
+    "Infer FK relationships from those columns; use 'one_to_many' for nullable FKs. "
+    "NEVER output or echo Mermaid code as text — always use render_er_diagram; "
+    "after calling it write only one brief sentence. "
     "Wrap SQL in ```sql code blocks."
 )
 

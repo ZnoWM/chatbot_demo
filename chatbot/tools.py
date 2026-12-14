@@ -310,11 +310,12 @@ TOOL_DEFINITIONS = [
                 "Call describe_table on EVERY table to be included before calling this tool. "
                 "Include ALL tables that belong to the schema — never drop tables to save space. "
                 "By default include only the primary key column(s) and foreign key columns "
-                "(columns whose name ends in _id or Id) per entity; omit other columns unless "
-                "the user explicitly asks for full column details. "
-                "Infer foreign keys from columns named <other_table>_id or <other_table>Id; "
+                "(columns whose name ends in ID, _id, Id, or _ID — e.g. customerID, franchise_id) per entity; "
+                "omit all other columns unless the user explicitly asks for full column details. "
+                "Infer foreign keys from those columns; "
                 "use 'one_to_many' cardinality for a nullable FK, 'one_to_many_required' for non-nullable. "
-                "After calling, write only a brief sentence in your text response."
+                "NEVER output or echo Mermaid code as text — always use this tool. "
+                "After calling, write only one brief sentence in your text response."
             ),
             "parameters": {
                 "type": "object",
