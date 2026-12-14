@@ -1,4 +1,5 @@
 import json
+import re
 import time
 
 from mlflow.deployments import get_deploy_client
@@ -37,6 +38,29 @@ SYSTEM_PROMPT = (
     "after calling it write only one brief sentence. "
     "Wrap SQL in ```sql code blocks."
 )
+
+
+_MERMAID_FENCE_RE = re.compile(r'```mermaid\s*\n(.*?)```', re.DOTALL | re.IGNORECASE)
+_MERMAID_BARE_RE = re.compile(r'(%%\{init[^%]*\}%%\s*)?(erDiagram\b)', re.IGNORECASE)
+
+
+def _hoist_mermaid(content: str, ui_elements: list) -> str:
+    """If the LLM wrote raw Mermaid code as text instead of calling render_er_diagram,
+    extract it into ui_elements and strip it from the displayed content."""
+    m = _MERMAID_FENCE_RE.search(content)
+    if m:
+        code = m.group(1).strip()
+        if code and re.search(r'erDiagram', code, re.IGNORECASE):
+            if not any(e.get("type") == "diagram" for e in ui_elements):
+                ui_elements.append({"type": "diagram", "mermaid_code": code, "title": ""})
+            return (content[:m.start()] + content[m.end():]).strip()
+    m = _MERMAID_BARE_RE.search(content)
+    if m:
+        code = content[m.start():].strip()
+        if not any(e.get("type") == "diagram" for e in ui_elements):
+            ui_elements.append({"type": "diagram", "mermaid_code": code, "title": ""})
+        return content[:m.start()].strip()
+    return content
 
 
 def get_client():
@@ -104,7 +128,8 @@ def run_agentic_loop(messages: list) -> tuple[str, list]:
                     "content": result,
                 })
         else:
-            return message.get("content") or "", ui_elements
+            content = _hoist_mermaid(message.get("content") or "", ui_elements)
+            return content, ui_elements
 
 
 def stream_response(content: str):

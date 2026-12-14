@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
-from logic import run_agentic_loop, stream_response, MODEL, SYSTEM_PROMPT
+from logic import run_agentic_loop, stream_response, MODEL, SYSTEM_PROMPT, _hoist_mermaid
 
 
 def _response(content, finish_reason="stop", tool_calls=None):
@@ -227,6 +227,75 @@ def test_ui_elements_ordered_by_call_sequence():
             _, ui = run_agentic_loop([{"role": "user", "content": "hi"}])
     assert ui[0]["type"] == "table"
     assert ui[1]["type"] == "chart"
+
+
+# --- _hoist_mermaid ---
+
+_BARE_MERMAID = "erDiagram\n  CUSTOMER ||--o{ ORDER : places"
+_INIT_MERMAID = "%%{init: {'er': {'layoutDirection': 'LR'}}}%%\nerDiagram\n  A ||--o{ B : has"
+
+
+def test_hoist_mermaid_bare_erdiagram():
+    ui = []
+    result = _hoist_mermaid("Here is the diagram:\n" + _BARE_MERMAID, ui)
+    assert len(ui) == 1 and ui[0]["type"] == "diagram"
+    assert "erDiagram" in ui[0]["mermaid_code"]
+    assert "erDiagram" not in result
+
+
+def test_hoist_mermaid_with_init_prefix():
+    ui = []
+    result = _hoist_mermaid("Done.\n" + _INIT_MERMAID, ui)
+    assert len(ui) == 1
+    assert ui[0]["mermaid_code"].startswith("%%{init:")
+    assert "%%{init:" not in result
+
+
+def test_hoist_mermaid_inline_no_newline():
+    # Reproduces the user's report: everything on one line
+    one_liner = "%%{init: {'er': {'layoutDirection': 'LR'}}}%% erDiagram A { int id } A ||--o{ B : has"
+    ui = []
+    result = _hoist_mermaid(one_liner, ui)
+    assert len(ui) == 1
+    assert "erDiagram" not in result
+
+
+def test_hoist_mermaid_fenced_block():
+    ui = []
+    content = "Sure:\n```mermaid\nerDiagram\n  X ||--o{ Y : ref\n```\nDone."
+    result = _hoist_mermaid(content, ui)
+    assert len(ui) == 1 and "erDiagram" in ui[0]["mermaid_code"]
+    assert "```" not in result
+
+
+def test_hoist_mermaid_no_duplicate_when_tool_already_called():
+    existing_diagram = {"type": "diagram", "mermaid_code": "erDiagram\n  A ||--o{ B : has", "title": ""}
+    ui = [existing_diagram]
+    _hoist_mermaid("Text\n" + _BARE_MERMAID, ui)
+    assert len(ui) == 1  # no second diagram added
+
+
+def test_hoist_mermaid_strips_text_even_when_tool_called():
+    ui = [{"type": "diagram", "mermaid_code": "erDiagram", "title": ""}]
+    result = _hoist_mermaid("Here:\n" + _BARE_MERMAID, ui)
+    assert "erDiagram" not in result
+
+
+def test_hoist_mermaid_plain_text_unchanged():
+    ui = []
+    text = "Here are the schemas: main, hive_metastore"
+    assert _hoist_mermaid(text, ui) == text
+    assert ui == []
+
+
+def test_run_agentic_loop_hoists_bare_mermaid():
+    mermaid_text = "%%{init: {'er': {}}}%% erDiagram A ||--o{ B : ref"
+    content, ui, _ = run_loop(
+        [{"role": "user", "content": "draw ER"}],
+        [_response(mermaid_text)],
+    )
+    assert len(ui) == 1 and ui[0]["type"] == "diagram"
+    assert "erDiagram" not in content
 
 
 # --- stream_response ---
