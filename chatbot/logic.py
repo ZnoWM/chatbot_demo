@@ -28,6 +28,7 @@ SYSTEM_PROMPT = (
     "(3) execute it with run_query, (4) call plot_chart with the results. "
     "When calling plot_chart, do NOT also call display_table with the same data — the chart is the display. "
     "Use select_data only for raw row previews, not for chart data. "
+    "Use search_tables to find tables by approximate name within a catalog. "
     "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
     "For ER diagrams: call describe_table on EVERY table to be included, then call render_er_diagram. "
     "Include ALL tables that belong to the schema — never drop tables to save space. "
@@ -64,6 +65,50 @@ def _hoist_mermaid(content: str, ui_elements: list) -> str:
     return content
 
 
+_TRIM_THRESHOLD_CHARS = 200_000 * 4  # ≈ 200 k tokens × 4 chars/token
+_TRIM_KEEP_LAST = 20                  # always keep the most recent N messages
+
+
+def trim_context(messages: list) -> list:
+    """Summarize and drop old messages if the history exceeds the token budget.
+
+    Calls the LLM once to generate a summary only when trimming is needed.
+    Returns messages unchanged on any failure.
+    """
+    if sum(len(json.dumps(m)) for m in messages) <= _TRIM_THRESHOLD_CHARS:
+        return messages
+    if len(messages) <= _TRIM_KEEP_LAST:
+        return messages
+
+    old, recent = messages[:-_TRIM_KEEP_LAST], messages[-_TRIM_KEEP_LAST:]
+    conversation = "\n".join(
+        f"{m['role'].upper()}: {m['content']}"
+        for m in old
+        if m.get("content")
+    )
+    try:
+        client = get_client()
+        resp = client.predict(
+            endpoint=MODEL,
+            inputs={"messages": [{
+                "role": "user",
+                "content": (
+                    "Summarize this Databricks assistant conversation. "
+                    "Capture: what was explored, key objects found "
+                    "(catalogs/schemas/tables), SQL results, and context "
+                    "needed to continue the work.\n\n" + conversation
+                ),
+            }]},
+        )
+        summary = resp["choices"][0]["message"]["content"]
+    except Exception:
+        return messages
+
+    return [
+        {"role": "user", "content": f"[Earlier conversation summary] {summary}"},
+    ] + recent
+
+
 def get_client():
     return get_deploy_client("databricks")
 
@@ -92,11 +137,21 @@ def _predict(client, full_messages: list) -> dict:
             ) from e
 
 
-def run_agentic_loop(messages: list) -> tuple[str, list]:
+def run_agentic_loop(
+    messages: list,
+    on_tool_call=None,
+    warehouse_id: str | None = None,
+) -> tuple[str, list]:
     """Return (content, ui_elements) where ui_elements is an ordered list of
     {"type": "table"|"chart"|"diagram", ...} dicts to render after the text."""
     client = get_client()
-    full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + list(messages)
+    system_content = SYSTEM_PROMPT
+    if warehouse_id:
+        system_content += (
+            f" Active SQL warehouse: {warehouse_id}."
+            " Use it for all SQL calls; skip list_warehouses unless you get an error."
+        )
+    full_messages = [{"role": "system", "content": system_content}] + list(messages)
     ui_elements = []
 
     while True:
@@ -110,6 +165,8 @@ def run_agentic_loop(messages: list) -> tuple[str, list]:
             for tool_call in message.get("tool_calls", []):
                 name = tool_call["function"]["name"]
                 args = json.loads(tool_call["function"]["arguments"])
+                if on_tool_call:
+                    on_tool_call(name, args)
                 try:
                     result = execute_tool(name, args)
                 except Exception as e:

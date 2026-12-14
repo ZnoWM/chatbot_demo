@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
 import pytest
 from tools import (validate_identifier, validate_limit, execute_tool, list_warehouses,
-                   display_table, plot_chart, render_er_diagram, run_query,
+                   display_table, plot_chart, render_er_diagram, run_query, search_tables,
                    TABLE_SENTINEL, CHART_SENTINEL, DIAGRAM_SENTINEL,
                    _build_er_mermaid, _CARDINALITY_MAP)
 
@@ -256,6 +256,37 @@ def test_execute_tool_render_er_diagram_no_title():
     with patch("tools.render_er_diagram", return_value="diag") as m:
         execute_tool("render_er_diagram", {"entities": ENTITIES, "relationships": RELATIONSHIPS})
     m.assert_called_once_with(ENTITIES, RELATIONSHIPS, "")
+
+
+# --- search_tables ---
+
+def test_search_tables_valid():
+    with patch("tools._run_sql", return_value="[]") as mock_sql:
+        result = search_tables("orders", "main", WH)
+    assert mock_sql.called
+    sql_arg = mock_sql.call_args[0][0]
+    assert "information_schema.tables" in sql_arg
+    assert "orders" in sql_arg
+
+
+def test_search_tables_strips_unsafe_chars():
+    with patch("tools._run_sql", return_value="[]") as mock_sql:
+        search_tables("orders'; DROP TABLE--", "main", WH)
+    sql_arg = mock_sql.call_args[0][0]
+    # single quote and semicolon are the real injection vectors; both must be gone
+    assert ";" not in sql_arg
+    assert "'" not in sql_arg.split("lower('%")[1].split("%')")[0]
+
+
+def test_search_tables_empty_after_strip():
+    result = search_tables("!@#$%^&*()", "main", WH)
+    assert "Error" in result
+
+
+def test_execute_tool_search_tables():
+    with patch("tools.search_tables", return_value="rows") as m:
+        execute_tool("search_tables", {"pattern": "orders", "catalog": "main", "warehouse_id": WH})
+    m.assert_called_once_with("orders", "main", WH)
 
 
 # --- list_warehouses ---

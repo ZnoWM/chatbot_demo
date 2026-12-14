@@ -6,6 +6,7 @@ from databricks.sdk.service.sql import StatementState
 
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z0-9_]+$")
 _SELECT_RE = re.compile(r"^\s*(WITH|SELECT)\b", re.IGNORECASE)
+_SAFE_SEARCH_RE = re.compile(r"[^a-zA-Z0-9_ \-]")
 TABLE_SENTINEL = "__TABLE__:"
 CHART_SENTINEL = "__CHART__:"
 DIAGRAM_SENTINEL = "__DIAGRAM__:"
@@ -84,6 +85,22 @@ def select_data(catalog: str, schema: str, table: str, warehouse_id: str, limit:
     c, s, t = validate_identifier(catalog), validate_identifier(schema), validate_identifier(table)
     n = validate_limit(limit)
     return _run_sql(f"SELECT * FROM {c}.{s}.{t} LIMIT {n}", warehouse_id)
+
+
+def search_tables(pattern: str, catalog: str, warehouse_id: str) -> str:
+    safe = _SAFE_SEARCH_RE.sub("", pattern).strip()
+    if not safe:
+        return "Error: pattern contains no searchable characters."
+    cat = validate_identifier(catalog)
+    sql = (
+        "SELECT table_schema, table_name "
+        f"FROM {cat}.information_schema.tables "
+        f"WHERE lower(table_name) LIKE lower('%{safe}%') "
+        f"   OR lower(table_schema) LIKE lower('%{safe}%') "
+        "ORDER BY table_schema, table_name "
+        "LIMIT 20"
+    )
+    return _run_sql(sql, warehouse_id)
 
 
 def run_query(sql: str, warehouse_id: str) -> str:
@@ -184,6 +201,8 @@ def list_warehouses() -> str:
 
 
 def execute_tool(name: str, args: dict) -> str:
+    if name == "search_tables":
+        return search_tables(args["pattern"], args["catalog"], args["warehouse_id"])
     if name == "run_query":
         return run_query(args["sql"], args["warehouse_id"])
     if name == "render_er_diagram":
@@ -367,6 +386,32 @@ TOOL_DEFINITIONS = [
                     },
                 },
                 "required": ["entities", "relationships"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_tables",
+            "description": (
+                "Search for tables and schemas by name pattern within a catalog. "
+                "Use when the user mentions a table by approximate name, or is exploring "
+                "an unfamiliar catalog. Returns up to 20 matches."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "Search term — matched against table and schema names (case-insensitive).",
+                    },
+                    "catalog": {
+                        "type": "string",
+                        "description": "Catalog to search in.",
+                    },
+                    **_WAREHOUSE_ID_PARAM,
+                },
+                "required": ["pattern", "catalog", "warehouse_id"],
             },
         },
     },

@@ -14,7 +14,7 @@ import base64
 import json
 import pandas as pd
 import streamlit as st
-from logic import run_agentic_loop, stream_response
+from logic import run_agentic_loop, stream_response, trim_context
 
 st.set_page_config(layout="wide", page_title="Chatbot demo")
 
@@ -77,6 +77,25 @@ if prompt := st.chat_input("Say something..."):
         "scatter": st.scatter_chart,
     }
 
+    _TOOL_LABELS: dict = {
+        "list_warehouses": "Listing warehouses",
+        "show_catalogs": "Listing catalogs",
+        "show_schemas": "Listing schemas",
+        "show_tables": "Listing tables",
+        "describe_table": "Describing table",
+        "select_data": "Fetching rows",
+        "run_query": "Running SQL",
+        "search_tables": "Searching tables",
+        "display_table": "Preparing table",
+        "plot_chart": "Building chart",
+        "render_er_diagram": "Drawing ER diagram",
+    }
+
+    def _tool_label(name: str, args: dict) -> str:
+        base = _TOOL_LABELS.get(name, name)
+        obj = args.get("table") or args.get("pattern") or args.get("schema") or args.get("catalog")
+        return f"{base}: {obj}" if obj else base
+
     def _render_ui_element(elem: dict):
         t = elem["type"]
         if t == "table":
@@ -111,8 +130,18 @@ if prompt := st.chat_input("Say something..."):
 
     with st.chat_message("assistant"):
         try:
-            with st.spinner("Thinking..."):
-                content, ui_elements = run_agentic_loop(st.session_state.messages)
+            with st.status("Thinking...", expanded=False) as status:
+                def _on_tool(name: str, args: dict) -> None:
+                    status.update(label=_tool_label(name, args))
+                    if "warehouse_id" in args and not st.session_state.get("warehouse_id"):
+                        st.session_state["warehouse_id"] = args["warehouse_id"]
+
+                content, ui_elements = run_agentic_loop(
+                    st.session_state.messages,
+                    on_tool_call=_on_tool,
+                    warehouse_id=st.session_state.get("warehouse_id"),
+                )
+                status.update(label="Done", state="complete", expanded=False)
             response = st.write_stream(stream_response(content))
             for elem in ui_elements:
                 _render_ui_element(elem)
@@ -120,3 +149,4 @@ if prompt := st.chat_input("Say something..."):
             st.error(str(e))
             response = str(e)
     st.session_state.messages.append({"role": "assistant", "content": response})
+    st.session_state.messages = trim_context(st.session_state.messages)

@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
-from logic import run_agentic_loop, stream_response, MODEL, SYSTEM_PROMPT, _hoist_mermaid
+from logic import (run_agentic_loop, stream_response, MODEL, SYSTEM_PROMPT, _hoist_mermaid,
+                   trim_context, _TRIM_THRESHOLD_CHARS, _TRIM_KEEP_LAST)
 
 
 def _response(content, finish_reason="stop", tool_calls=None):
@@ -205,6 +206,93 @@ def test_diagram_placeholder_sent_to_llm():
     tool_result = next(m for m in second_messages if m.get("role") == "tool")
     assert "__DIAGRAM__" not in tool_result["content"]
     assert "diagram" in tool_result["content"].lower()
+
+
+# --- on_tool_call callback ---
+
+def test_on_tool_call_callback_invoked():
+    tool_call = {
+        "id": "c1", "type": "function",
+        "function": {"name": "show_catalogs", "arguments": '{"warehouse_id": "wh-1"}'},
+    }
+    called = []
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_tool_call_response([tool_call]), _response("Done")]
+    with patch("logic.get_client", return_value=mock_client):
+        with patch("logic.execute_tool", return_value="result"):
+            run_agentic_loop(
+                [{"role": "user", "content": "hi"}],
+                on_tool_call=lambda n, a: called.append((n, a)),
+            )
+    assert len(called) == 1
+    assert called[0][0] == "show_catalogs"
+
+
+def test_warehouse_id_injected_into_system_prompt():
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_response("ok")]
+    with patch("logic.get_client", return_value=mock_client):
+        run_agentic_loop(
+            [{"role": "user", "content": "hi"}],
+            warehouse_id="wh-cached",
+        )
+    sent = mock_client.predict.call_args[1]["inputs"]["messages"]
+    assert "wh-cached" in sent[0]["content"]
+
+
+def test_no_warehouse_id_no_injection():
+    mock_client = MagicMock()
+    mock_client.predict.side_effect = [_response("ok")]
+    with patch("logic.get_client", return_value=mock_client):
+        run_agentic_loop([{"role": "user", "content": "hi"}])
+    sent = mock_client.predict.call_args[1]["inputs"]["messages"]
+    assert "Active SQL warehouse" not in sent[0]["content"]
+
+
+# --- trim_context ---
+
+def _make_messages(n: int) -> list:
+    return [{"role": "user" if i % 2 == 0 else "assistant", "content": "x" * 100}
+            for i in range(n)]
+
+
+def test_trim_context_no_op_below_threshold():
+    msgs = _make_messages(10)
+    assert trim_context(msgs) is msgs
+
+
+def test_trim_context_no_op_too_few_messages():
+    big = [{"role": "user", "content": "x" * (_TRIM_THRESHOLD_CHARS + 1)}]
+    result = trim_context(big)
+    assert result is big
+
+
+def test_trim_context_summarizes_when_over_threshold():
+    msg_size = (_TRIM_THRESHOLD_CHARS // (_TRIM_KEEP_LAST + 5)) + 1
+    msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": "x" * msg_size}
+            for i in range(_TRIM_KEEP_LAST + 5)]
+
+    mock_client = MagicMock()
+    mock_client.predict.return_value = {
+        "choices": [{"message": {"content": "Summary of earlier work."}}]
+    }
+    with patch("logic.get_client", return_value=mock_client):
+        result = trim_context(msgs)
+
+    assert len(result) == _TRIM_KEEP_LAST + 1
+    assert result[0]["role"] == "user"
+    assert "Summary of earlier work." in result[0]["content"]
+    assert result[1:] == msgs[-_TRIM_KEEP_LAST:]
+
+
+def test_trim_context_returns_unchanged_on_llm_failure():
+    msg_size = (_TRIM_THRESHOLD_CHARS // (_TRIM_KEEP_LAST + 5)) + 1
+    msgs = [{"role": "user", "content": "x" * msg_size}
+            for _ in range(_TRIM_KEEP_LAST + 5)]
+
+    with patch("logic.get_client", side_effect=RuntimeError("fail")):
+        result = trim_context(msgs)
+    assert result is msgs
 
 
 # --- chart deduplication of preceding table ---
