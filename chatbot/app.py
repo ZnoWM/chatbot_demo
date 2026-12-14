@@ -61,14 +61,21 @@ Ask me anything about your Databricks environment:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-_ctx_tokens = sum(len(json.dumps(m)) for m in st.session_state.messages) // 4
 _ctx_limit = _TRIM_THRESHOLD_CHARS // 4
 with st.sidebar:
     st.caption("Context window")
-    st.progress(
-        min(_ctx_tokens / _ctx_limit, 1.0),
-        text=f"{_ctx_tokens:,} / {_ctx_limit:,} tokens",
+    _ctx_indicator = st.empty()
+
+
+def _update_ctx_indicator():
+    tokens = sum(len(json.dumps(m)) for m in st.session_state.messages) // 4
+    _ctx_indicator.progress(
+        min(tokens / _ctx_limit, 1.0),
+        text=f"{tokens:,} / {_ctx_limit:,} tokens",
     )
+
+
+_update_ctx_indicator()
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
@@ -166,3 +173,4 @@ if prompt := st.chat_input("Say something..."):
             response = str(e)
     st.session_state.messages.append({"role": "assistant", "content": response})
     st.session_state.messages = trim_context(st.session_state.messages)
+    _update_ctx_indicator()
