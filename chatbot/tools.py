@@ -123,10 +123,48 @@ def plot_chart(data_json: str, chart_type: str, x_column: str, y_columns: list, 
     return f"{CHART_SENTINEL}{json.dumps(payload)}"
 
 
-def render_diagram(mermaid_code: str, title: str = "") -> str:
-    if not mermaid_code or not mermaid_code.strip():
-        return "Error: mermaid_code must not be empty."
-    payload = {"mermaid_code": mermaid_code.strip(), "title": title}
+_CARDINALITY_MAP = {
+    "one_to_many": "||--o{",
+    "one_to_many_required": "||--|{",
+    "one_to_one": "||--||",
+    "many_to_many": "}o--o{",
+}
+
+
+def _build_er_mermaid(entities: list, relationships: list) -> str:
+    lines = ["erDiagram"]
+    for entity in entities:
+        name = entity.get("name", "").strip()
+        if not name:
+            continue
+        attrs = entity.get("attributes", [])
+        if attrs:
+            lines.append(f"    {name} {{")
+            for attr in attrs:
+                a_type = attr.get("type", "string")
+                a_name = attr.get("name", "")
+                if a_name:
+                    lines.append(f"        {a_type} {a_name}")
+            lines.append("    }")
+        else:
+            lines.append(f"    {name}")
+    for rel in relationships:
+        from_e = rel.get("from", "")
+        to_e = rel.get("to", "")
+        cardinality = _CARDINALITY_MAP.get(rel.get("cardinality", ""), "||--o{")
+        label = rel.get("label", "has")
+        if from_e and to_e:
+            lines.append(f'    {from_e} {cardinality} {to_e} : "{label}"')
+    return "\n".join(lines)
+
+
+def render_er_diagram(entities: list, relationships: list, title: str = "") -> str:
+    if not entities or not isinstance(entities, list):
+        return "Error: entities must be a non-empty array."
+    if not isinstance(relationships, list):
+        return "Error: relationships must be an array."
+    mermaid_code = _build_er_mermaid(entities, relationships)
+    payload = {"mermaid_code": mermaid_code, "title": title}
     return f"{DIAGRAM_SENTINEL}{json.dumps(payload)}"
 
 
@@ -148,8 +186,8 @@ def list_warehouses() -> str:
 def execute_tool(name: str, args: dict) -> str:
     if name == "run_query":
         return run_query(args["sql"], args["warehouse_id"])
-    if name == "render_diagram":
-        return render_diagram(args["mermaid_code"], args.get("title", ""))
+    if name == "render_er_diagram":
+        return render_er_diagram(args["entities"], args["relationships"], args.get("title", ""))
     if name == "plot_chart":
         return plot_chart(
             args["data_json"],
@@ -265,30 +303,65 @@ TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
-            "name": "render_diagram",
+            "name": "render_er_diagram",
             "description": (
-                "Render a Mermaid diagram in the UI. "
-                "Use ONLY when the user explicitly asks for a diagram, ER diagram, or relationship visualization. "
-                "For ER diagrams: start with 'erDiagram', call describe_table first to learn columns and types, "
-                "infer foreign keys from columns named <other_table>_id or <other_table>Id, "
-                "use cardinality: ||--o{ one-to-many nullable FK, ||--|{ one-to-many required FK, "
-                "||--|| one-to-one, }o--o{ many-to-many. "
-                "Define entities with columns in curly braces: TYPE name. "
+                "Render an ER diagram from a structured schema definition. "
+                "Use ONLY when the user explicitly asks for a diagram or ER diagram. "
+                "Call describe_table on each relevant table first to discover column names and types. "
+                "Infer foreign keys from columns named <other_table>_id or <other_table>Id; "
+                "use 'one_to_many' cardinality for a nullable FK column, "
+                "'one_to_many_required' for a non-nullable FK. "
                 "After calling, write only a brief sentence in your text response."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "mermaid_code": {
-                        "type": "string",
-                        "description": "Valid Mermaid diagram code, starting with the diagram type (e.g. erDiagram, flowchart TD).",
+                    "entities": {
+                        "type": "array",
+                        "description": "Tables to include in the diagram.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "description": "Table name (uppercase)."},
+                                "attributes": {
+                                    "type": "array",
+                                    "description": "Columns of the table.",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "type": {"type": "string", "description": "Data type (e.g. int, string, date)."},
+                                            "name": {"type": "string", "description": "Column name."},
+                                        },
+                                        "required": ["type", "name"],
+                                    },
+                                },
+                            },
+                            "required": ["name"],
+                        },
+                    },
+                    "relationships": {
+                        "type": "array",
+                        "description": "Foreign-key relationships between tables.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "from": {"type": "string", "description": "Parent entity name."},
+                                "to": {"type": "string", "description": "Child entity name."},
+                                "cardinality": {
+                                    "type": "string",
+                                    "enum": ["one_to_many", "one_to_many_required", "one_to_one", "many_to_many"],
+                                },
+                                "label": {"type": "string", "description": "Relationship verb (e.g. 'places', 'contains')."},
+                            },
+                            "required": ["from", "to", "cardinality", "label"],
+                        },
                     },
                     "title": {
                         "type": "string",
-                        "description": "Optional diagram title shown above the diagram.",
+                        "description": "Optional diagram title.",
                     },
                 },
-                "required": ["mermaid_code"],
+                "required": ["entities", "relationships"],
             },
         },
     },

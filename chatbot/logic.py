@@ -21,7 +21,9 @@ SYSTEM_PROMPT = (
     "(2) write a SQL query with appropriate aggregation (GROUP BY, COUNT, SUM, AVG, etc.) for the requested visualization, "
     "(3) execute it with run_query, (4) call plot_chart with the results. "
     "Use select_data only for raw row previews, not for chart data. "
-    "Call render_diagram only when the user explicitly asks for a diagram or ER diagram. "
+    "Call render_er_diagram only when the user explicitly asks for a diagram or ER diagram. "
+    "For ER diagrams: call describe_table on each relevant table first, "
+    "then pass the structured entities and relationships JSON to render_er_diagram — never write Mermaid syntax manually. "
     "Wrap SQL in ```sql code blocks."
 )
 

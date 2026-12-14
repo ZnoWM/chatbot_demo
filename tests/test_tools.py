@@ -7,8 +7,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "chatbot"))
 
 import pytest
 from tools import (validate_identifier, validate_limit, execute_tool, list_warehouses,
-                   display_table, plot_chart, render_diagram, run_query,
-                   TABLE_SENTINEL, CHART_SENTINEL, DIAGRAM_SENTINEL)
+                   display_table, plot_chart, render_er_diagram, run_query,
+                   TABLE_SENTINEL, CHART_SENTINEL, DIAGRAM_SENTINEL,
+                   _build_er_mermaid, _CARDINALITY_MAP)
 
 WH = "warehouse-abc"
 
@@ -149,44 +150,102 @@ def test_execute_tool_run_query():
     m.assert_called_once_with("SELECT 1", "wh-1")
 
 
-# --- render_diagram ---
+# --- render_er_diagram ---
 
-def test_render_diagram_valid():
-    code = "erDiagram\n  CUSTOMER ||--o{ ORDER : places"
-    result = render_diagram(code, "My ER")
+ENTITIES = [
+    {"name": "CUSTOMER", "attributes": [{"type": "int", "name": "id"}, {"type": "string", "name": "name"}]},
+    {"name": "ORDER", "attributes": [{"type": "int", "name": "order_id"}, {"type": "int", "name": "customer_id"}]},
+]
+RELATIONSHIPS = [{"from": "CUSTOMER", "to": "ORDER", "cardinality": "one_to_many", "label": "places"}]
+
+
+def test_build_er_mermaid_starts_with_erdiagram():
+    result = _build_er_mermaid(ENTITIES, RELATIONSHIPS)
+    assert result.startswith("erDiagram")
+
+
+def test_build_er_mermaid_contains_entity_names():
+    result = _build_er_mermaid(ENTITIES, RELATIONSHIPS)
+    assert "CUSTOMER" in result
+    assert "ORDER" in result
+
+
+def test_build_er_mermaid_contains_attributes():
+    result = _build_er_mermaid(ENTITIES, RELATIONSHIPS)
+    assert "int id" in result
+    assert "string name" in result
+
+
+def test_build_er_mermaid_relationship_line():
+    result = _build_er_mermaid(ENTITIES, RELATIONSHIPS)
+    assert 'CUSTOMER ||--o{ ORDER : "places"' in result
+
+
+def test_build_er_mermaid_no_fused_braces():
+    result = _build_er_mermaid(ENTITIES, RELATIONSHIPS)
+    for line in result.splitlines():
+        assert not (line.rstrip().endswith("}") and "||" in line), \
+            f"Fused brace/relationship on same line: {line!r}"
+
+
+@pytest.mark.parametrize("cardinality,expected", list(_CARDINALITY_MAP.items()))
+def test_build_er_mermaid_cardinality_map(cardinality, expected):
+    rels = [{"from": "A", "to": "B", "cardinality": cardinality, "label": "ref"}]
+    result = _build_er_mermaid([{"name": "A"}, {"name": "B"}], rels)
+    assert expected in result
+
+
+def test_build_er_mermaid_unknown_cardinality_defaults():
+    rels = [{"from": "A", "to": "B", "cardinality": "unknown", "label": "ref"}]
+    result = _build_er_mermaid([{"name": "A"}, {"name": "B"}], rels)
+    assert "||--o{" in result
+
+
+def test_build_er_mermaid_entity_without_attributes():
+    result = _build_er_mermaid([{"name": "THING"}], [])
+    assert "THING" in result
+    assert "{" not in result
+
+
+def test_render_er_diagram_returns_sentinel():
+    result = render_er_diagram(ENTITIES, RELATIONSHIPS, "My ER")
     assert result.startswith(DIAGRAM_SENTINEL)
     payload = json.loads(result[len(DIAGRAM_SENTINEL):])
-    assert payload["mermaid_code"] == code
     assert payload["title"] == "My ER"
+    assert payload["mermaid_code"].startswith("erDiagram")
 
 
-def test_render_diagram_no_title():
-    code = "erDiagram\n  A ||--o{ B : has"
-    result = render_diagram(code)
+def test_render_er_diagram_no_title():
+    result = render_er_diagram(ENTITIES, RELATIONSHIPS)
     payload = json.loads(result[len(DIAGRAM_SENTINEL):])
     assert payload["title"] == ""
 
 
-def test_render_diagram_empty_code():
-    result = render_diagram("   ")
+def test_render_er_diagram_empty_entities():
+    result = render_er_diagram([], RELATIONSHIPS)
     assert "Error" in result
 
 
-def test_render_diagram_empty_string():
-    result = render_diagram("")
+def test_render_er_diagram_non_list_entities():
+    result = render_er_diagram("not a list", RELATIONSHIPS)
     assert "Error" in result
 
 
-def test_execute_tool_render_diagram():
-    with patch("tools.render_diagram", return_value="diag") as m:
-        execute_tool("render_diagram", {"mermaid_code": "erDiagram\n  A ||--o{ B : has", "title": "T"})
-    m.assert_called_once_with("erDiagram\n  A ||--o{ B : has", "T")
+def test_render_er_diagram_non_list_relationships():
+    result = render_er_diagram(ENTITIES, "not a list")
+    assert "Error" in result
 
 
-def test_execute_tool_render_diagram_no_title():
-    with patch("tools.render_diagram", return_value="diag") as m:
-        execute_tool("render_diagram", {"mermaid_code": "erDiagram"})
-    m.assert_called_once_with("erDiagram", "")
+def test_execute_tool_render_er_diagram():
+    with patch("tools.render_er_diagram", return_value="diag") as m:
+        execute_tool("render_er_diagram", {"entities": ENTITIES, "relationships": RELATIONSHIPS, "title": "T"})
+    m.assert_called_once_with(ENTITIES, RELATIONSHIPS, "T")
+
+
+def test_execute_tool_render_er_diagram_no_title():
+    with patch("tools.render_er_diagram", return_value="diag") as m:
+        execute_tool("render_er_diagram", {"entities": ENTITIES, "relationships": RELATIONSHIPS})
+    m.assert_called_once_with(ENTITIES, RELATIONSHIPS, "")
 
 
 # --- list_warehouses ---
